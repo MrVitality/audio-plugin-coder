@@ -90,7 +90,9 @@ which are never pitched anyway). The only character is the DJ filter and the gat
 
 Dark mode first, high-energy and modern, for an EDM / house / club audience with no pastel clichés.
 The interface should read well in screenshots for Instagram and TikTok.
-**Exact brand colours, fonts and logo are still to come from Mark (DESIGN phase).**
+**The style template is manixentertainment.com.** Its tokens are in `brand-reference.md`:
+a near-black base, a violet accent, Space Grotesk for headings, Inter for body text, and sharp 0 px corners.
+**No logos, wordmarks or brand images go in the UI.** Only the plain word "MANIA" in the type style.
 The layout is original Manix work and does not copy the reference product's interface.
 
 ## Naming (Mania vocabulary)

@@ -10,7 +10,7 @@
     {
       "phase": "ideation",
       "completed_at": "2026-12-02T00:00:00Z",
-      "notes": "Loop-groove instrument modelled on Loopworm's behaviour, Manix Entertainment branding. 9 lanes, SPIN/LOCK, KEY retune, tempo lock, crop/nudge, transient gate, drag-to-DAW export, .zip packs, session save + undo/redo. Windows VST3. User prefers WebView UI. Brand colours/logo pending from user."
+      "notes": "Loop-groove instrument modelled on Loopworm's behaviour, Manix Entertainment branding. 9 lanes, SPIN/LOCK, KEY retune, tempo lock, crop/nudge, transient gate, drag-to-DAW export, .zip packs, session save + undo/redo. Windows VST3. User prefers WebView UI. Styling taken from manixentertainment.com (see .ideas/brand-reference.md); no logos in UI."
     }
   ],
   "validation": {
