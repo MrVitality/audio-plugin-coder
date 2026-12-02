@@ -32,8 +32,9 @@ $BuildTimeoutSeconds = 1800
 # --------------------------------------------------------------------------
 function Get-VsGenerator([string]$Override) {
     if ($Override) { return $Override }
-    $vswhere = Join-Path ${env:ProgramFiles(x86)} "Microsoft Visual Studio\Installer\vswhere.exe"
-    if (Test-Path $vswhere) {
+    $pf86 = ${env:ProgramFiles(x86)}
+    $vswhere = if ($pf86) { Join-Path $pf86 "Microsoft Visual Studio\Installer\vswhere.exe" } else { "" }
+    if ($vswhere -and (Test-Path $vswhere)) {
         $ver = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationVersion
         $major = if ($ver) { [int](("$ver" -split '\.')[0]) } else { 0 }
         switch ($major) {
