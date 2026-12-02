@@ -22,6 +22,8 @@ $RootPath = (Get-Item "$PSScriptRoot\..").FullName
 $BuildDir = "$RootPath\build"
 $StatusJson = Join-Path $RootPath "plugins\$PluginName\status.json"
 $UseVisage = $false
+# A first build compiles all of JUCE (with LTO); the monitor default of 300 s is too short for that.
+$BuildTimeoutSeconds = 1800
 
 if (Test-Path $StatusJson) {
     try {
@@ -49,7 +51,7 @@ if ($state.current_phase -ne "code_complete" -and -not $SkipTests) {
 Write-Host "Configuring build..." -ForegroundColor Yellow
 $visageFlag = if ($UseVisage) { "-DAPC_ENABLE_VISAGE:BOOL=ON" } else { "" }
 $configureCommand = "cmake -S `"$RootPath`" -B `"$BuildDir`" -G `"Visual Studio 17 2022`" -A x64 --fresh $visageFlag"
-$configResult = Invoke-MonitoredCommand -Command $configureCommand -ShowOutput -ThrowOnError
+$configResult = Invoke-MonitoredCommand -Command $configureCommand -ShowOutput -ThrowOnError -TimeoutSeconds $BuildTimeoutSeconds
 
 if ($configResult.Errors.Count -gt 0) {
     Write-Host "Configuration warnings detected" -ForegroundColor Yellow
@@ -58,14 +60,14 @@ if ($configResult.Errors.Count -gt 0) {
         Write-Host "Known configuration issue detected: $($knownIssue.Title)" -ForegroundColor Cyan
         Apply-KnownSolution -Issue $knownIssue
         # Retry configuration
-        $configResult = Invoke-MonitoredCommand -Command $configureCommand -ShowOutput -ThrowOnError
+        $configResult = Invoke-MonitoredCommand -Command $configureCommand -ShowOutput -ThrowOnError -TimeoutSeconds $BuildTimeoutSeconds
     }
 }
 
 # 2. Build VST3 with error monitoring
 Write-Host "Compiling VST3..." -ForegroundColor Yellow
 $buildVst3Command = "cmake --build `"$BuildDir`" --config Release --target `"$($PluginName)_VST3`""
-$vst3Result = Invoke-MonitoredCommand -Command $buildVst3Command -ShowOutput -ThrowOnError
+$vst3Result = Invoke-MonitoredCommand -Command $buildVst3Command -ShowOutput -ThrowOnError -TimeoutSeconds $BuildTimeoutSeconds
 
 if ($vst3Result.Errors.Count -gt 0) {
     Write-Host "VST3 build errors detected" -ForegroundColor Red
@@ -76,7 +78,7 @@ if ($vst3Result.Errors.Count -gt 0) {
         Write-Host "Known issue detected: $($knownIssue.Title)" -ForegroundColor Cyan
         Apply-KnownSolution -Issue $knownIssue
         # Retry build
-        $vst3Result = Invoke-MonitoredCommand -Command $buildVst3Command -ShowOutput -ThrowOnError
+        $vst3Result = Invoke-MonitoredCommand -Command $buildVst3Command -ShowOutput -ThrowOnError -TimeoutSeconds $BuildTimeoutSeconds
     }
 
     # If still failing, auto-capture new issue
@@ -89,7 +91,7 @@ if ($vst3Result.Errors.Count -gt 0) {
 # 3. Build Standalone with error monitoring
 Write-Host "Compiling Standalone..." -ForegroundColor Yellow
 $buildStandaloneCommand = "cmake --build `"$BuildDir`" --config Release --target `"$($PluginName)_Standalone`""
-$standaloneResult = Invoke-MonitoredCommand -Command $buildStandaloneCommand -ShowOutput -ThrowOnError
+$standaloneResult = Invoke-MonitoredCommand -Command $buildStandaloneCommand -ShowOutput -ThrowOnError -TimeoutSeconds $BuildTimeoutSeconds
 
 if ($standaloneResult.Errors.Count -gt 0) {
     Write-Host "Standalone build errors detected" -ForegroundColor Red
@@ -100,7 +102,7 @@ if ($standaloneResult.Errors.Count -gt 0) {
         Write-Host "Known issue detected: $($knownIssue.Title)" -ForegroundColor Cyan
         Apply-KnownSolution -Issue $knownIssue
         # Retry build
-        $standaloneResult = Invoke-MonitoredCommand -Command $buildStandaloneCommand -ShowOutput -ThrowOnError
+        $standaloneResult = Invoke-MonitoredCommand -Command $buildStandaloneCommand -ShowOutput -ThrowOnError -TimeoutSeconds $BuildTimeoutSeconds
     }
 
     # If still failing, auto-capture new issue
