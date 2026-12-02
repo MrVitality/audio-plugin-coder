@@ -223,3 +223,23 @@ issues:
     attempts_before_resolution: 1
     prevention: "ALWAYS use git submodule add, NEVER commit framework directories as regular files"
     critical_fix: "git rm -r --cached _tools/JUCE && rm -rf _tools/JUCE && git submodule add https://github.com/juce-framework/JUCE _tools/JUCE"
+  - id: build-ps51-001
+    title: "build-and-install.ps1 fails to parse / hides real errors under Windows PowerShell 5.1"
+    category: build
+    severity: critical
+    symptoms:
+      - "error-detection.ps1:125 char:30 function Apply-KnownSolution { Missing closing '}' in statement block or type definition."
+      - "Build stops at the first CMake stderr line with NativeCommandError at terminal-monitoring.ps1 Receive-Job"
+      - "CMake output printed as one long line; real error message (e.g. 'Failed to configure juceaide') cut off"
+    error_patterns:
+      - "Missing closing '}' in statement block"
+      - "MissingEndCurlyBrace"
+      - "NativeCommandError"
+      - "Failed to configure juceaide"
+    root_cause: "(1) Scripts held emoji in BOM-less UTF-8; PS 5.1 reads them as Windows-1252, where bytes 0x93/0x94 are curly quotes that PowerShell treats as string delimiters. (2) That mis-quoting hid a genuinely missing '}' at the end of Apply-KnownSolution. (3) The monitor ran native commands in a job without merging stderr, so each CMake stderr line became a terminating error under ErrorActionPreference=Stop, and the exit code came from the job state instead of the command."
+    resolution_status: solved
+    resolution_file: resolutions/build-ps51-001-powershell51-script-parsing.md
+    frequency: 3
+    last_occurred: 2026-12-02
+    attempts_before_resolution: 3
+    prevention: "Keep every .ps1 pure ASCII (no emoji or symbols). Brace-check scripts after edits. Run native commands as '<cmd> 2>&1' with ErrorActionPreference=Continue inside jobs and read \$LASTEXITCODE."
