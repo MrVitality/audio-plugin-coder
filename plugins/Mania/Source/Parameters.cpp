@@ -51,6 +51,8 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
                                        juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f,
                                        juce::AudioParameterFloatAttributes().withLabel ("%")));
     layout.add (std::make_unique<APB> (pid (ID::limiterOn), "Safety Limiter", true));
+    layout.add (std::make_unique<APC> (pid (ID::fillEvery), "Fill Every", juce::StringArray { "Off", "4 bars", "8 bars" }, 0));
+    layout.add (std::make_unique<APC> (pid (ID::fillStyle), "Fill Style", juce::StringArray { "Swap", "Drop", "Roll" }, 0));
 
     // ---- Per lane ----------------------------------------------------------
     static const char* laneNames[ID::numLanes] = { "Kick", "Bass", "Hats", "Clap", "Perc 1", "Perc 2", "Tops", "Lead", "Vocal" };
@@ -70,6 +72,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         group->addChild (std::make_unique<APB> (pid (ID::lane (i, ID::laneMute)), name ("Mute"), false));
         group->addChild (std::make_unique<APB> (pid (ID::lane (i, ID::laneSolo)), name ("Solo"), false));
         group->addChild (std::make_unique<APB> (pid (ID::lane (i, ID::laneLock)), name ("Lock"), false));
+        group->addChild (std::make_unique<APF> (pid (ID::lane (i, ID::laneSwing)), name ("Swing"),
+                                                juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f,
+                                                juce::AudioParameterFloatAttributes().withLabel ("%")));
         layout.add (std::move (group));
     }
 

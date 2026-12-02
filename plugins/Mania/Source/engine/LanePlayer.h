@@ -9,10 +9,13 @@ namespace mania
     struct LaneSnapshot
     {
         RenderedLoopPtr loop;       // nullptr = silent lane
+        RenderedLoopPtr altLoop;    // FILL "swap" variation (drum lanes), may be nullptr
         int cropStart = 0;          // bars
         int cropLen = 1;            // bars
         int nudge = 0;              // 1/16 steps, -15 .. +15
         bool gateAllowed = false;   // false for KICK / BASS / LEAD / VOCAL lanes
+        bool isDrum = false;        // KICK / HATS / CLAP / PERC / TOPS: takes part in fills
+        bool isKick = false;        // FILL "drop" mutes this lane
     };
 
     using LaneSnapshotPtr = std::shared_ptr<const LaneSnapshot>;
@@ -26,6 +29,9 @@ namespace mania
         bool audible = true;        // after mute / solo
         int transients = 0;         // 0 OFF, 1 S, 2 M, 3 L
         float trim = 50.0f;         // 0 .. 100 %
+        float swing = 0.0f;         // 0 .. 1 (1 = triplet shuffle on 16ths)
+        int fillEvery = 0;          // 0 = off, else phrase length in bars (4 or 8)
+        int fillStyle = 0;          // 0 swap, 1 drop (kick), 2 roll
     };
 
     struct Transport
@@ -60,11 +66,29 @@ namespace mania
         // Shared maths (also used by tests)
         static double readPosition (const LaneSnapshot&, double ppq);          // sample index in loop->audio
         static float gateGain (const LaneSnapshot&, double position, float holdSeconds);
+        static float gateGain (const RenderedLoop&, bool gateAllowed, double position, float holdSeconds);
+
+        /** Swing: maps the host beat to the beat to play. Off-beat 16ths start later by swing/3 of a
+            16th; the gap before them is a short fade, so slices keep their pitch. */
+        static double applySwing (double ppq, float swing, double secondsPerBeat, float& gain);
+
+        enum class FillStyle { swap = 0, drop = 1, roll = 2 };
+
+        /** What one sample plays: which rendered loop, where in it, and at what gain. */
+        struct Mapped
+        {
+            const RenderedLoop* loop = nullptr;
+            double position = 0.0;
+            float gain = 1.0f;
+            bool gateAllowed = false;
+        };
+        static Mapped map (const LaneSnapshot&, const LaneControls&, double ppq, double secondsPerBeat, bool allowFill);
         static float holdSecondsFor (int transients, float trim);
         static void filterSettings (float value, bool& bypass, bool& highPass, float& cutoffHz);
 
     private:
-        float renderSample (const LaneSnapshot&, double ppq, int channel, float hold) const;
+        static float renderSample (const LaneSnapshot&, const LaneControls&, double ppq, double secondsPerBeat,
+                                   int channel, float hold, bool allowFill);
 
         double sampleRate = 44100.0;
         juce::SpinLock pendingLock;

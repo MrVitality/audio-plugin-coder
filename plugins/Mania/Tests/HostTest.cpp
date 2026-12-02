@@ -104,7 +104,8 @@ int main (int argc, char** argv)
     if (plugin == nullptr)
         return 1;
 
-    check (plugin->getParameters().size() >= 61, "parameters exposed: " + juce::String (plugin->getParameters().size()));
+    check (plugin->getParameters().size() >= 72 && plugin->getParameters().size() < 80,
+           "parameters exposed: " + juce::String (plugin->getParameters().size()));
 
     TestPlayHead playHead;
     plugin->setPlayHead (&playHead);
@@ -182,10 +183,63 @@ int main (int argc, char** argv)
         std::printf ("    lanes: %s\n", names.joinIntoString (", ").toRawUTF8());
     }
 
+    // MIDI: C2 (48) toggles lane 1's mute; C1 (36) spins
+    {
+        auto laneNames = [&]
+        {
+            juce::MemoryBlock saved;
+            plugin->getStateInformation (saved);
+            juce::StringArray names;
+            if (auto xml = unwrapState (saved))
+                if (auto* sess = xml->getChildByName ("SESSION"))
+                    if (auto* lanes = sess->getChildByName ("LANES"))
+                        for (auto* l : lanes->getChildIterator())
+                            names.add (l->getStringAttribute ("loop"));
+            return names;
+        };
+        auto sendNote = [&] (int note)
+        {
+            midi.addEvent (juce::MidiMessage::noteOn (1, note, (juce::uint8) 100), 0);
+            buffer.clear();
+            plugin->processBlock (buffer, midi);
+            midi.clear();
+            for (int k = 0; k < 10; ++k) { pump (20); runSeconds (0.05, peak); }
+        };
+        juce::AudioProcessorParameter* mute1 = nullptr;
+        for (auto* prm : plugin->getParameters())
+            if (prm->getName (32) == "L1 Mute")
+                mute1 = prm;
+
+        sendNote (48);
+        check (mute1 != nullptr && mute1->getValue() > 0.5f, "MIDI C2 mutes lane 1");
+        sendNote (48);
+        check (mute1 != nullptr && mute1->getValue() < 0.5f, "MIDI C2 again unmutes lane 1");
+
+        const auto before = laneNames();
+        sendNote (36);
+        const auto after = laneNames();
+        int changedLanes = 0;
+        for (int i = 0; i < juce::jmin (before.size(), after.size()); ++i)
+            changedLanes += before[i] != after[i] ? 1 : 0;
+        if (expectedLanes == 9)   // packs with one loop per type can only spin to the same loops
+            check (changedLanes > 0, "MIDI C1 spins (" + juce::String (changedLanes) + " lanes changed)");
+        juce::String windows;
+        for (int k = 0; k < 20; ++k) { pump (50); runSeconds (0.25, peak); if (k >= 12) windows << juce::String (peak, 2) << " "; }
+        std::printf ("    peaks after MIDI spin, still 126 BPM: %s\n", windows.toRawUTF8());
+    }
+
     // Tempo change: keeps playing, re-renders in the background (debounced 250 ms)
     playHead.bpm = 100.0;
-    runSeconds (0.5, peak);
-    pump (1500);
+    juce::String windows;
+    float worst = 0.0f;
+    for (int w = 0; w < 16; ++w)
+    {
+        runSeconds (0.25, peak);
+        worst = juce::jmax (worst, peak);
+        windows << juce::String (peak, 2) << " ";
+        pump (100);
+    }
+    std::printf ("    peaks after tempo change (0.25 s windows): %s\n", windows.toRawUTF8());
     runSeconds (3.0, peak);
     check (peak > 0.1f, "tempo change 126 -> 100: still playing (peak " + juce::String (peak, 3) + ")");
 

@@ -95,6 +95,9 @@ public:
 
     void runTest() override
     {
+        juce::SharedResourcePointer<LoopRatings> ratingsStore;
+        ratingsStore->setFile (dir.getChildFile ("LoopRatings.xml"));   // keep the user's real ratings untouched
+
         TestProcessor proc;
         std::array<LanePlayer, numLanes> players;
         for (auto& p : players) p.prepare (48000, 512);
@@ -210,9 +213,80 @@ public:
         }
 
         //==========================================================================
+        beginTest ("SPIN drums only / music only");
+        {
+            juce::StringArray before;
+            for (int i = 0; i < numLanes; ++i) before.add (loopName (s, i));
+            s.spinGroup (SpinGroup::music);
+            pumpUntil (renderedAll);
+            for (int i : { 0, 2, 3, 4, 5, 6 })
+                expectEquals (loopName (s, i), before[i], "drum lane " + juce::String (i + 1) + " untouched by SPIN MUSIC");
+            for (int i = 0; i < numLanes; ++i) before.set (i, loopName (s, i));
+            s.spinGroup (SpinGroup::drums);
+            pumpUntil (renderedAll);
+            for (int i : { 1, 7, 8 })
+                expectEquals (loopName (s, i), before[i], "music lane " + juce::String (i + 1) + " untouched by SPIN DRUMS");
+        }
+
+        beginTest ("Alternate loops for FILL swap on drum lanes");
+        {
+            expect (laneJson (s, 0)["loop"]["alt"].toString().startsWith ("Kick"), "kick lane has an alternate kick loop");
+            expect (laneJson (s, 0)["loop"]["alt"].toString() != loopName (s, 0));
+            expect (laneJson (s, 1)["loop"]["alt"].toString().isEmpty(), "music lanes have no alternate");
+        }
+
+        beginTest ("Favourite / ban");
+        {
+            const auto banned = loopName (s, 4);   // a PERC loop (3 in the pack)
+            s.banAndRespin (4);
+            pumpUntil (renderedAll);
+            expect (loopName (s, 4) != banned, "banned loop replaced");
+            for (int k = 0; k < 12; ++k)
+            {
+                s.respin (4); s.respin (5);
+                pumpUntil (renderedAll);
+                expect (loopName (s, 4) != banned && loopName (s, 5) != banned, "SPIN never picks a banned loop");
+            }
+            expectEquals ((int) s.getSessionJson()["banned"], 1);
+            s.setFavourite (1, true);
+            pumpUntil (renderedAll);
+            expectEquals (laneJson (s, 1)["loop"]["rating"].toString(), juce::String ("fav"));
+            s.setFavourite (1, false);
+            s.clearBans();
+            expectEquals ((int) s.getSessionJson()["banned"], 0);
+            expect (dir.getChildFile ("LoopRatings.xml").existsAsFile(), "ratings saved");
+        }
+
+        beginTest ("MIDI: C1 spins, C2.. toggles mutes, C3.. re-spins a lane");
+        {
+            auto* mute1 = proc.apvts.getRawParameterValue (ParameterIDs::lane (0, ParameterIDs::laneMute));
+            expectEquals (mute1->load(), 0.0f);
+            s.queueMidiNote (midiMuteFirst);   // as the audio thread would
+            pumpUntil ([&] { return mute1->load() > 0.5f; }, 2000);
+            expectEquals (mute1->load(), 1.0f, "C2 mutes lane 1");
+            s.handleMidiNote (midiMuteFirst);
+            expectEquals (mute1->load(), 0.0f, "C2 again unmutes");
+
+            const auto kick = loopName (s, 0);
+            s.handleMidiNote (midiRespinFirst);   // C3: re-spin lane 1 (2 kick loops -> changes)
+            pumpUntil (renderedAll);
+            expect (loopName (s, 0) != kick, "C3 re-spins lane 1");
+
+            juce::StringArray before;
+            for (int i = 0; i < numLanes; ++i) before.add (loopName (s, i));
+            s.handleMidiNote (midiSpinAll);
+            pumpUntil (renderedAll);
+            int changedLanes = 0;
+            for (int i = 0; i < numLanes; ++i) changedLanes += loopName (s, i) != before[i] ? 1 : 0;
+            expect (changedLanes >= 3, "C1 spins (" + juce::String (changedLanes) + " lanes changed)");
+        }
+
+        //==========================================================================
         beginTest ("DRAG export writes a WAV of exactly the cropped length");
         juce::Array<juce::File> exported;
         {
+            s.setCrop (7, 2, 1);   // earlier spins reset the crop: set it here
+            pumpUntil (renderedAll);
             exported = s.exportLanes ({ 7 }, false);
             expectEquals (exported.size(), 1);
             if (exported.size() == 1)

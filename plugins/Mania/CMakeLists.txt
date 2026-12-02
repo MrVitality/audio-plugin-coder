@@ -38,7 +38,7 @@ juce_add_plugin(Mania
     BUNDLE_ID com.manixentertainment.mania
     VERSION 0.1.0
     IS_SYNTH TRUE
-    NEEDS_MIDI_INPUT FALSE
+    NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
     IS_MIDI_EFFECT FALSE
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
@@ -88,6 +88,7 @@ target_compile_definitions(Mania
         JUCE_USE_MP3AUDIOFORMAT=1
         JUCE_USE_FLAC=1
         JUCE_USE_OGGVORBIS=1
+        JUCE_VST3_EMULATE_MIDI_CC_WITH_PARAMETERS=0   # notes only: no 2,000+ hidden CC parameters in the DAW
 )
 
 if(WIN32)
@@ -104,6 +105,7 @@ set(MANIA_CORE_SOURCES
     Source/library/LoopNaming.cpp
     Source/library/LoopInfo.cpp
     Source/library/LoopLibrary.cpp
+    Source/library/LoopRatings.cpp
     Source/engine/LoopRenderer.cpp
     Source/engine/LanePlayer.cpp
 )

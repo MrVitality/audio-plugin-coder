@@ -17,11 +17,14 @@ ManiaAudioProcessor::ManiaAudioProcessor()
         lp.filter = apvts.getRawParameterValue (ID::lane (i, ID::laneFilter));
         lp.mute   = apvts.getRawParameterValue (ID::lane (i, ID::laneMute));
         lp.solo   = apvts.getRawParameterValue (ID::lane (i, ID::laneSolo));
+        lp.swing  = apvts.getRawParameterValue (ID::lane (i, ID::laneSwing));
     }
     masterVolParam  = apvts.getRawParameterValue (ID::masterVol);
     limiterParam    = apvts.getRawParameterValue (ID::limiterOn);
     transientsParam = apvts.getRawParameterValue (ID::transients);
     trimParam       = apvts.getRawParameterValue (ID::trim);
+    fillEveryParam  = apvts.getRawParameterValue (ID::fillEvery);
+    fillStyleParam  = apvts.getRawParameterValue (ID::fillStyle);
 
     session = std::make_unique<mania::ManiaSession> (apvts, undoManager, lanePlayers);
 }
@@ -61,6 +64,12 @@ bool ManiaAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) co
 void ManiaAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
+    for (const auto meta : midi)
+    {
+        const auto msg = meta.getMessage();
+        if (msg.isNoteOn())
+            session->queueMidiNote (msg.getNoteNumber());
+    }
     midi.clear();
     buffer.clear();
 
@@ -107,6 +116,9 @@ void ManiaAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
     const int transients = juce::roundToInt (transientsParam->load());
     const float trim = trimParam->load();
+    static constexpr int fillBars[] = { 0, 4, 8 };
+    const int fillEvery = fillBars[juce::jlimit (0, 2, juce::roundToInt (fillEveryParam->load()))];
+    const int fillStyle = juce::jlimit (0, 2, juce::roundToInt (fillStyleParam->load()));
 
     for (int i = 0; i < mania::numLanes; ++i)
     {
@@ -118,6 +130,9 @@ void ManiaAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
         c.audible = lp.mute->load() < 0.5f && (! anySolo || lp.solo->load() > 0.5f);
         c.transients = transients;
         c.trim = trim;
+        c.swing = lp.swing->load() / 100.0f;
+        c.fillEvery = fillEvery;
+        c.fillStyle = fillStyle;
         lanePlayers[(size_t) i].process (buffer, 0, numSamples, transport, c);
     }
 

@@ -39,6 +39,8 @@ const NOTES = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const TYPES = ["KICK", "BASS", "HATS", "CLAP", "PERC", "TOPS", "LEAD", "VOCAL"];
 const LANE_DEFAULT = ["KICK", "BASS", "HATS", "CLAP", "PERC", "PERC", "TOPS", "LEAD", "VOCAL"];
 const NEVER_GATE = new Set(["KICK", "BASS", "LEAD", "VOCAL"]);
+const DRUM_TYPES = new Set(["KICK", "HATS", "CLAP", "PERC", "TOPS"]);
+const previewRatings = {};   // preview mode only; the plugin keeps ratings in C++
 const keyName = (pc, minor) => NOTES[pc] + (minor ? "m" : "");
 function keyDistance(loop, root, minor) {
   let pc = loop.pc;
@@ -65,9 +67,11 @@ const defChoice = (id, def, n) => (P[id] = { kind: "choice", v: def, def, n });
 defSlider("master_vol", -60, 6, 0, fmtDb); defSlider("trim", 0, 100, 50, v => Math.round(v) + "%");
 defToggle("key_on", 1); defToggle("limiter_on", 1);
 defChoice("key_root", 9, 12); defChoice("key_scale", 0, 2); defChoice("transients", 0, 4);
+defChoice("fill_every", 0, 3); defChoice("fill_style", 0, 3);
 for (let n = 1; n <= 9; n++) {
   defSlider(`lane${n}_vol`, -60, 6, 0, fmtDb); defSlider(`lane${n}_pan`, -1, 1, 0, fmtPan); defSlider(`lane${n}_filter`, -1, 1, 0, fmtFilter);
   defToggle(`lane${n}_mute`, 0); defToggle(`lane${n}_solo`, 0); defToggle(`lane${n}_lock`, 0);
+  defSlider(`lane${n}_swing`, 0, 100, 0, v => Math.round(v) + "%");
 }
 
 /** Set a parameter locally; push it to JUCE unless the change came from JUCE. */
@@ -302,7 +306,7 @@ class Lane {
   /* ---- preview engine ---- */
   candidates() {
     const keyOn = P.key_on.v, root = P.key_root.v, minor = P.key_scale.v === 0;
-    let c = pool.filter(p => p.type === this.type);
+    let c = pool.filter(p => p.type === this.type && previewRatings[p.id] !== "ban");
     if (keyOn && (this.type === "BASS" || this.type === "LEAD")) {
       const inKey = c.filter(p => p.tonal && Math.abs(keyDistance(p, root, minor)) <= 1);
       if (inKey.length) c = inKey;
@@ -313,7 +317,8 @@ class Lane {
     if (!force && P[`lane${this.n}_lock`].v && this.loop) return; // LOCK protects a loop, never an empty lane
     let c = this.candidates(); if (!c.length) { this.loop = null; this.refresh(); return; }
     if (c.length > 1 && this.loop) c = c.filter(p => p.id !== this.loop.id);
-    this.loop = pick(c); this.cropStart = 0; this.cropLen = this.loop.bars; this.nudge = 0;
+    const weighted = c.flatMap(p => previewRatings[p.id] === "fav" ? [p, p, p] : [p]);
+    this.loop = pick(weighted); this.cropStart = 0; this.cropLen = this.loop.bars; this.nudge = 0;
     this.computeSemis(); this.refresh(); this.flash(); this.fakeRender();
   }
   computeSemis() {
@@ -334,14 +339,17 @@ class Lane {
 
   /* ---- view ---- */
   flash() { this.wrap.classList.add("flash"); setTimeout(() => this.wrap.classList.remove("flash"), 180); }
+  rating() { const l = this.loop; if (!l) return ""; return l.rating != null ? l.rating : (previewRatings[l.id] || ""); }
   keyText() { const l = this.loop; if (!l) return ""; return l.keyText != null ? l.keyText : l.tonal ? keyName(l.pc, l.minor) : ""; }
   retuneText() { const l = this.loop; if (!l) return ""; return l.retuneText != null ? l.retuneText
     : this.semis ? keyName((l.pc + this.semis + 12) % 12, l.minor) : ""; }
   refresh() {
     const r = this.row, l = this.loop;
     $(".ltype span", r).textContent = this.type;
-    $(".lfile", r).textContent = l ? l.name : session.loops ? "\u2014" : "No pack loaded";
-    $(".lfile", r).title = l ? (l.path || l.name) : "";
+    $(".lfile", r).innerHTML = "";
+    if (l && this.rating() === "fav") $(".lfile", r).appendChild(el("span", "star", "\u2605"));
+    $(".lfile", r).appendChild(document.createTextNode(l ? l.name : session.loops ? "\u2014" : "No pack loaded"));
+    $(".lfile", r).title = l ? (l.path || l.name) + (l.alt ? "\nFill alternate: " + l.alt : "") : "";
     const b = $(".badges", r); b.innerHTML = "";
     if (l) {
       b.appendChild(el("span", "badge", `${l.bpm}`));
@@ -361,6 +369,11 @@ class Lane {
     showMenu($(".ltype", this.row), [{ head: `Lane ${this.n} plays` },
       ...TYPES.map(t => ({ label: t, sel: t === this.type, hint: IS_PLUGIN ? null : (pool.filter(p => p.type === t).length || "none"),
         act: () => { if (t !== this.type) actions.setLaneType(this, t); } })),
+      "-",
+      ...(this.loop ? [
+        { label: this.rating() === "fav" ? "\u2605 Favourite (on)" : "\u2606 Favourite", hint: "SPIN picks it more", act: () => actions.setFavourite(this, this.rating() !== "fav") },
+        { label: "Ban this loop", hint: "SPIN skips it", act: () => actions.banLoop(this) }] : []),
+      { label: "Clear all bans", hint: session.banned ? String(session.banned) : null, act: () => actions.clearBans() },
       "-", { label: "Show in Explorer", act: () => actions.reveal(this) },
       { label: "Open exports folder", act: () => actions.revealExports() }]);
   }
@@ -444,6 +457,7 @@ class Lane {
 /* ---------- drawer (pan \u00b7 crop \u00b7 nudge) ---------- */
 const DRAWER = el("div", "drawer"); DRAWER.innerHTML = `
   <div class="grp"><span class="lbl">Pan</span><span class="kpan"></span></div>
+  <div class="grp"><span class="lbl">Swing</span><span class="kswing"></span></div>
   <div class="grp"><span class="lbl">Crop start</span><div class="stepper"><button class="btn" data-a="cs-">\u2212</button><span id="d_cs"></span><button class="btn" data-a="cs+">+</button></div></div>
   <div class="grp"><span class="lbl">Length</span><div class="seg" id="d_len"></div></div>
   <div class="grp"><span class="lbl">Nudge</span><div class="stepper"><button class="btn" data-a="n-">\u2212</button><span id="d_nudge"></span><button class="btn" data-a="n+">+</button></div></div>
@@ -458,6 +472,10 @@ function toggleDrawer(lane) {
   const id = `lane${lane.n}_pan`;
   if (!panKnobs[id]) panKnobs[id] = knob(el("span"), id, { size: 26, bipolar: true });
   kp.appendChild(panKnobs[id]);
+  const ks = $(".kswing", DRAWER); ks.innerHTML = "";
+  const sid = `lane${lane.n}_swing`;
+  if (!panKnobs[sid]) panKnobs[sid] = knob(el("span"), sid, { size: 26 });
+  ks.appendChild(panKnobs[sid]);
   fillDrawer(lane); DRAWER.classList.add("show");
 }
 function fillDrawer(l) {
@@ -502,6 +520,10 @@ function setupDrag(node, getLanes) {
 const laneIdx = ls => ls.map(l => l.n);
 const actions = IS_PLUGIN ? {
   spinAll: () => native("spin"),
+  spinGroup: g => native("spin", g),
+  setFavourite: (l, on) => native("setFavourite", l.n, on),
+  banLoop: l => native("banLoop", l.n),
+  clearBans: () => native("clearBans"),
   respin: l => native("respin", l.n),
   setLaneType: (l, t) => native("setLaneType", l.n, t),
   commitCrop: l => native("setCrop", l.n, l.cropStart, l.cropLen),
@@ -519,6 +541,17 @@ const actions = IS_PLUGIN ? {
 } : {
   spinAll() { if (!pool.length) return; remember(); lanes.forEach(l => l.previewSpin(false)); pulseSpin(); refreshAll(); },
   respin(l) { remember(); l.previewSpin(true); refreshAll(); },
+  spinGroup(g) {
+    if (!pool.length) return; remember();
+    lanes.forEach(l => { if ((g === "drums") === DRUM_TYPES.has(l.type)) l.previewSpin(false); });
+    pulseSpin(); refreshAll();
+  },
+  setFavourite(l, on) { if (on) previewRatings[l.loop.id] = "fav"; else delete previewRatings[l.loop.id]; l.refresh(); },
+  banLoop(l) { const name = l.loop.name; previewRatings[l.loop.id] = "ban"; remember(); l.previewSpin(true); refreshAll();
+    toast(`Banned <b>${name}</b>. SPIN won't pick it again.`); },
+  clearBans() { const n = Object.values(previewRatings).filter(r => r === "ban").length;
+    Object.keys(previewRatings).forEach(k => { if (previewRatings[k] === "ban") delete previewRatings[k]; });
+    toast(n ? `Cleared <b>${n}</b> banned loop${n === 1 ? "" : "s"}` : "No banned loops"); },
   setLaneType(l, t) { remember(); l.type = t; l.previewSpin(true); refreshAll(); },
   commitCrop() {}, commitNudge() {},
   reveal(l) { toast(l.loop ? `Would open <b>${l.loop.path}</b> in Explorer` : "No loop on this lane"); },
@@ -566,6 +599,7 @@ function refreshAll() {
     ? `Ready \u00b7 ${session.loops} loops in pool \u00b7 ${session.packs} packs${IS_PLUGIN ? "" : " \u00b7 seed " + seedLabel()}`
     : "Empty session. Add a pack to start.");
   $("#btn_spin").disabled = !session.loops;
+  $("#btn_spin_drums").disabled = !session.loops; $("#btn_spin_music").disabled = !session.loops;
   refreshDim(); refreshUndo();
 }
 
@@ -592,6 +626,7 @@ onBackend("hostInfo", d => {
 });
 onBackend("session", d => {
   session.packs = d.packs | 0; session.loops = d.loops | 0; session.status = d.status || ""; session.scanning = !!d.scanning;
+  session.banned = d.banned | 0;
   lanes.forEach(l => l.refresh()); refreshAll();
 });
 onBackend("lanes", applyLaneState);
@@ -607,6 +642,9 @@ knob($("#trim"), "trim", { size: 34, label: "Trim" });
 knob($("#master_vol"), "master_vol", { size: 40, label: "Master" });
 toggle($("#key_on"), "key_on"); toggle($("#limiter_on"), "limiter_on");
 segmented($("#key_scale"), "key_scale"); segmented($("#transients"), "transients");
+segmented($("#fill_every"), "fill_every"); segmented($("#fill_style"), "fill_style");
+$("#btn_spin_drums").addEventListener("click", () => { pulseSpin(); actions.spinGroup("drums"); });
+$("#btn_spin_music").addEventListener("click", () => { pulseSpin(); actions.spinGroup("music"); });
 $("#key_root").addEventListener("click", e => { e.stopPropagation();
   showMenu($("#key_root"), NOTES.map((nm, i) => ({ label: nm, sel: i === P.key_root.v, act: () => { remember(); setParam("key_root", i); } }))); });
 $("#btn_spin").addEventListener("click", () => { pulseSpin(); actions.spinAll(); });

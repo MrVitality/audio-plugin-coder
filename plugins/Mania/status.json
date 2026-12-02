@@ -5,7 +5,7 @@
   "ui_framework": "webview",
   "complexity_score": 4,
   "created_at": "2026-12-02T00:00:00Z",
-  "last_modified": "2026-12-02T21:00:00Z",
+  "last_modified": "2026-12-02T22:30:00Z",
   "phase_history": [
     {
       "phase": "ideation",
@@ -32,6 +32,11 @@
       "phase": "code",
       "completed_at": "2026-12-02T21:00:00Z",
       "notes": "Engine complete: pack scanning (folder/zip), name parsing, tempo/KEY rendering (Signalsmith), host-synced lanes with bar-quantised swaps, gate, DJ filter, mixer, limiter, undoable session, .mania files, export + drag, UI wiring. Windows DAW validation pending."
+    },
+    {
+      "phase": "code_extras",
+      "completed_at": "2026-12-02T22:30:00Z",
+      "notes": "Per-lane swing, SPIN drums/music, favourite/ban (global), FILL every 4/8 bars (swap/drop/roll with alternate loops), MIDI note control (C1 spin, C#1 drums, D1 music, C2.. mutes, C3.. re-spins). 72 params; MIDI-CC parameter emulation off."
     }
   ],
   "validation": {
@@ -43,7 +48,7 @@
     "code_complete": true,
     "tests_passed": false,
     "ship_ready": false,
-    "tests_note": "Linux: ManiaTests 26/26, ManiaHostTest (real VST3) pass on folder + zip packs. Windows/Ableton Live 12 checks pending."
+    "tests_note": "Linux: ManiaTests 33/33, ManiaHostTest (real VST3) pass on folder + zip packs incl. MIDI; CPU 0.79 %. Windows/Ableton Live 12 checks pending."
   },
   "framework_selection": {
     "decision": "webview",

@@ -8,7 +8,7 @@ namespace
 {
     const juce::Identifier SESSION ("SESSION"), LANES ("LANES"), LANE ("LANE"), PACKS ("PACKS"), PACK ("PACK");
     const juce::Identifier typeId ("type"), loopId ("loop"), cropStartId ("cropStart"), cropLenId ("cropLen"),
-                           nudgeId ("nudge"), pathId ("path"), nameId ("name"), seedId ("seed");
+                           nudgeId ("nudge"), pathId ("path"), nameId ("name"), seedId ("seed"), altId ("alt");
 
     const LoopType defaultLaneTypes[numLanes] = { LoopType::Kick, LoopType::Bass, LoopType::Hats, LoopType::Clap,
                                                   LoopType::Perc, LoopType::Perc, LoopType::Tops, LoopType::Lead,
@@ -67,7 +67,7 @@ ManiaSession::ManiaSession (juce::AudioProcessorValueTreeState& s, juce::UndoMan
         triggerAsyncUpdate();
     };
 
-    startTimerHz (20);
+    startTimerHz (50);   // MIDI actions, tempo follow, graveyard
 }
 
 ManiaSession::~ManiaSession()
@@ -97,6 +97,7 @@ juce::ValueTree ManiaSession::createDefaultState()
         l.setProperty (cropStartId, 0, nullptr);
         l.setProperty (cropLenId, 0, nullptr);
         l.setProperty (nudgeId, 0, nullptr);
+        l.setProperty (altId, juce::String(), nullptr);
         lanes.appendChild (l, nullptr);
     }
     s.appendChild (lanes, nullptr);
@@ -133,52 +134,103 @@ LaneControls ManiaSession::laneControls (int i, bool forExport) const
     c.filter = param (apvts, ID::lane (i, ID::laneFilter));
     c.transients = juce::roundToInt (param (apvts, ID::transients));
     c.trim = param (apvts, ID::trim);
+    c.swing = param (apvts, ID::lane (i, ID::laneSwing)) / 100.0f;
     c.audible = forExport || param (apvts, ID::lane (i, ID::laneMute)) < 0.5f;
     return c;
 }
 
 //==============================================================================
 // Actions
+namespace
+{
+    bool isDrumType (LoopType t)
+    {
+        return t == LoopType::Kick || t == LoopType::Hats || t == LoopType::Clap || t == LoopType::Perc || t == LoopType::Tops;
+    }
+}
+
+std::optional<LoopInfo> ManiaSession::pickLoop (const std::vector<LoopInfo>& pool, LoopType type,
+                                                const std::set<juce::String>& avoid)
+{
+    // Candidates (KEY-aware), minus banned loops. Prefer loops not in 'avoid'; favourites weigh 3x.
+    std::vector<int> candidates;
+    for (int c : spinCandidates (pool, type, keySettings()))
+        if (ratings->get (pool[(size_t) c].id) != LoopRatings::Rating::banned)
+            candidates.push_back (c);
+    if (candidates.empty())
+        return std::nullopt;
+
+    std::vector<int> fresh;
+    for (int c : candidates)
+        if (avoid.count (pool[(size_t) c].id) == 0)
+            fresh.push_back (c);
+    const auto& from = fresh.empty() ? candidates : fresh;
+
+    int total = 0;
+    for (int c : from)
+        total += ratings->get (pool[(size_t) c].id) == LoopRatings::Rating::favourite ? 3 : 1;
+    int r = rng.nextInt (total);
+    for (int c : from)
+    {
+        r -= ratings->get (pool[(size_t) c].id) == LoopRatings::Rating::favourite ? 3 : 1;
+        if (r < 0)
+            return pool[(size_t) c];
+    }
+    return pool[(size_t) from.back()];
+}
+
+void ManiaSession::assignLane (int i, const std::vector<LoopInfo>& pool, std::set<juce::String>& takenThisSpin)
+{
+    auto l = lane (i);
+    const auto type = laneType (i);
+    std::set<juce::String> avoid = takenThisSpin;
+    avoid.insert (l.getProperty (loopId).toString());   // something new
+
+    const auto pick = pickLoop (pool, type, avoid);
+    if (! pick)
+    {
+        l.setProperty (loopId, juce::String(), &undoManager);
+        l.setProperty (altId, juce::String(), &undoManager);
+        return;
+    }
+
+    takenThisSpin.insert (pick->id);
+    l.setProperty (loopId, pick->id, &undoManager);
+    l.setProperty (cropStartId, 0, &undoManager);
+    l.setProperty (cropLenId, pick->bars, &undoManager);
+    l.setProperty (nudgeId, 0, &undoManager);
+
+    // Drum lanes also get an alternate loop for FILL "swap" (only if the pack has another one).
+    juce::String alt;
+    if (isDrumType (type))
+        if (auto a = pickLoop (pool, type, { pick->id }); a && a->id != pick->id)
+            alt = a->id;
+    l.setProperty (altId, alt, &undoManager);
+}
+
 void ManiaSession::spinAll()
 {
-    undoManager.beginNewTransaction ("Spin");
+    spinGroup (SpinGroup::all);
+}
+
+void ManiaSession::spinGroup (SpinGroup group)
+{
+    undoManager.beginNewTransaction (group == SpinGroup::drums ? "Spin drums" : group == SpinGroup::music ? "Spin music" : "Spin");
     const auto pool = library.getPool();
-    const auto ks = keySettings();
-    std::set<juce::String> pickedThisSpin;
+    std::set<juce::String> taken;
 
     for (int i = 0; i < numLanes; ++i)
     {
-        auto l = lane (i);
-        const bool hasLoop = l.getProperty (loopId).toString().isNotEmpty();
-        if (laneLocked (i) && hasLoop)
+        const bool drum = isDrumType (laneType (i));
+        if ((group == SpinGroup::drums && ! drum) || (group == SpinGroup::music && drum))
+            continue;
+        const auto current = lane (i).getProperty (loopId).toString();
+        if (laneLocked (i) && current.isNotEmpty())
         {
-            pickedThisSpin.insert (l.getProperty (loopId).toString());
+            taken.insert (current);
             continue;   // LOCK protects a loop, never an empty lane
         }
-
-        auto candidates = spinCandidates (pool, laneType (i), ks);
-        if (candidates.empty())
-        {
-            l.setProperty (loopId, juce::String(), &undoManager);
-            continue;
-        }
-
-        // Prefer something new: not the current loop, not a loop another lane just got (PERC 1 / PERC 2).
-        std::vector<int> fresh;
-        for (int c : candidates)
-        {
-            const auto& id = pool[(size_t) c].id;
-            if (id != l.getProperty (loopId).toString() && pickedThisSpin.count (id) == 0)
-                fresh.push_back (c);
-        }
-        const auto& from = fresh.empty() ? candidates : fresh;
-        const auto& pick = pool[(size_t) from[(size_t) rng.nextInt ((int) from.size())]];
-
-        pickedThisSpin.insert (pick.id);
-        l.setProperty (loopId, pick.id, &undoManager);
-        l.setProperty (cropStartId, 0, &undoManager);
-        l.setProperty (cropLenId, pick.bars, &undoManager);
-        l.setProperty (nudgeId, 0, &undoManager);
+        assignLane (i, pool, taken);
     }
     state.setProperty (seedId, juce::String (rng.nextInt64()), nullptr);
 }
@@ -188,23 +240,8 @@ void ManiaSession::respin (int i)
     if (! juce::isPositiveAndBelow (i, numLanes))
         return;
     undoManager.beginNewTransaction ("Re-spin lane " + juce::String (i + 1));
-    const auto pool = library.getPool();
-    auto candidates = spinCandidates (pool, laneType (i), keySettings());
-    auto l = lane (i);
-    if (candidates.empty())
-    {
-        l.setProperty (loopId, juce::String(), &undoManager);
-        return;
-    }
-    if (candidates.size() > 1)
-        candidates.erase (std::remove_if (candidates.begin(), candidates.end(),
-                                          [&] (int c) { return pool[(size_t) c].id == l.getProperty (loopId).toString(); }),
-                          candidates.end());
-    const auto& pick = pool[(size_t) candidates[(size_t) rng.nextInt ((int) candidates.size())]];
-    l.setProperty (loopId, pick.id, &undoManager);
-    l.setProperty (cropStartId, 0, &undoManager);
-    l.setProperty (cropLenId, pick.bars, &undoManager);
-    l.setProperty (nudgeId, 0, &undoManager);
+    std::set<juce::String> taken;
+    assignLane (i, library.getPool(), taken);
 }
 
 void ManiaSession::setLaneType (int i, LoopType t)
@@ -213,20 +250,71 @@ void ManiaSession::setLaneType (int i, LoopType t)
         return;
     undoManager.beginNewTransaction ("Lane " + juce::String (i + 1) + " type");
     lane (i).setProperty (typeId, toString (t), &undoManager);
-    // pick a loop of the new type in the same undo step
-    const auto pool = library.getPool();
-    const auto candidates = spinCandidates (pool, t, keySettings());
-    auto l = lane (i);
-    if (candidates.empty())
+    std::set<juce::String> taken;
+    assignLane (i, library.getPool(), taken);   // same undo step
+}
+
+void ManiaSession::setFavourite (int i, bool favourite)
+{
+    if (! juce::isPositiveAndBelow (i, numLanes) || ! views[(size_t) i].info)
+        return;
+    ratings->set (views[(size_t) i].info->id, favourite ? LoopRatings::Rating::favourite : LoopRatings::Rating::none);
+    changed();
+}
+
+void ManiaSession::banAndRespin (int i)
+{
+    if (! juce::isPositiveAndBelow (i, numLanes) || ! views[(size_t) i].info)
+        return;
+    const auto name = views[(size_t) i].info->fileName;
+    ratings->set (views[(size_t) i].info->id, LoopRatings::Rating::banned);
+    respin (i);
+    toasts.add ("Banned <b>" + html (name) + "</b>. SPIN won't pick it again.");
+}
+
+void ManiaSession::clearBans()
+{
+    const int n = ratings->clearBans();
+    toasts.add (n > 0 ? "Cleared <b>" + juce::String (n) + "</b> banned loop" + (n == 1 ? "" : "s") : juce::String ("No banned loops"));
+    changed();
+}
+
+//==============================================================================
+// MIDI (notes arrive on the audio thread; actions run on the message thread)
+void ManiaSession::queueMidiNote (int note) noexcept
+{
+    const auto scope = midiFifo.write (1);
+    if (scope.blockSize1 > 0) midiNotes[(size_t) scope.startIndex1] = note;
+    else if (scope.blockSize2 > 0) midiNotes[(size_t) scope.startIndex2] = note;
+}
+
+void ManiaSession::handleMidiNote (int note)
+{
+    // C1 = 36 (Live / most DAWs label middle C as C3)
+    if (note == midiSpinAll)   { spinGroup (SpinGroup::all);   return; }
+    if (note == midiSpinDrums) { spinGroup (SpinGroup::drums); return; }
+    if (note == midiSpinMusic) { spinGroup (SpinGroup::music); return; }
+
+    if (note >= midiMuteFirst && note < midiMuteFirst + numLanes)
     {
-        l.setProperty (loopId, juce::String(), &undoManager);
+        if (auto* p = apvts.getParameter (ParameterIDs::lane (note - midiMuteFirst, ParameterIDs::laneMute)))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->getValue() > 0.5f ? 0.0f : 1.0f);
+            p->endChangeGesture();
+        }
         return;
     }
-    const auto& pick = pool[(size_t) candidates[(size_t) rng.nextInt ((int) candidates.size())]];
-    l.setProperty (loopId, pick.id, &undoManager);
-    l.setProperty (cropStartId, 0, &undoManager);
-    l.setProperty (cropLenId, pick.bars, &undoManager);
-    l.setProperty (nudgeId, 0, &undoManager);
+
+    if (note >= midiRespinFirst && note < midiRespinFirst + numLanes)
+        respin (note - midiRespinFirst);
+}
+
+void ManiaSession::drainMidi()
+{
+    const auto scope = midiFifo.read (midiFifo.getNumReady());
+    for (int k = 0; k < scope.blockSize1; ++k) handleMidiNote (midiNotes[(size_t) (scope.startIndex1 + k)]);
+    for (int k = 0; k < scope.blockSize2; ++k) handleMidiNote (midiNotes[(size_t) (scope.startIndex2 + k)]);
 }
 
 void ManiaSession::setCrop (int i, int startBar, int lengthBars)
@@ -272,6 +360,7 @@ void ManiaSession::newSession()
     for (int i = 0; i < numLanes; ++i)
     {
         lane (i).setProperty (loopId, juce::String(), &undoManager);
+        lane (i).setProperty (altId, juce::String(), &undoManager);
         lane (i).setProperty (typeId, toString (defaultLaneTypes[i]), &undoManager);
     }
     state.setProperty (nameId, newSessionName(), &undoManager);
@@ -393,6 +482,23 @@ void ManiaSession::refreshLane (int i)
     v.rendered = it->second;
     auto snap = std::make_shared<LaneSnapshot>();
     snap->loop = it->second;
+
+    // FILL "swap" variation: render it too, but never hold the lane back waiting for it.
+    v.altName.clear();
+    const auto altLoopId = l.getProperty (altId).toString();
+    if (altLoopId.isNotEmpty() && isDrumType (type))
+        if (auto altInfo = library.findLoop (altLoopId))
+        {
+            v.altName = altInfo->fileName;
+            const int altShift = keyShiftFor (*altInfo, type, keySettings());
+            const auto altKey = renderKey (*altInfo, altShift);
+            if (auto a = renderCache.find (altKey); a != renderCache.end())
+                snap->altLoop = a->second;
+            else
+                requestRender (*altInfo, altShift, altKey);
+        }
+    snap->isDrum = isDrumType (type);
+    snap->isKick = type == LoopType::Kick;
     const int bars = it->second->bars;
     int len = (int) l.getProperty (cropLenId);
     if (len <= 0 || len > bars) len = bars;
@@ -547,6 +653,7 @@ void ManiaSession::handleAsyncUpdate()
 
 void ManiaSession::timerCallback()
 {
+    drainMidi();
     purgeGraveyard();
 
     // Follow the host's tempo / sample rate. Tempo changes are debounced (250 ms) so an automation
@@ -686,6 +793,10 @@ juce::var ManiaSession::getLanesJson() const
             if (shifted.isValid() && v.semitones != 0)
                 shifted.pitchClass = ((shifted.pitchClass + v.semitones) % 12 + 12) % 12;
             loop->setProperty ("retuneText", v.semitones != 0 ? shifted.toString() : juce::String());
+            const auto rating = ratings->get (info.id);
+            loop->setProperty ("rating", rating == LoopRatings::Rating::favourite ? "fav"
+                                          : rating == LoopRatings::Rating::banned ? "ban" : "");
+            loop->setProperty ("alt", v.altName);
             if (v.rendered != nullptr)
             {
                 juce::Array<juce::var> peaks;
@@ -720,6 +831,7 @@ juce::var ManiaSession::getSessionJson() const
     o->setProperty ("status", library.getStatus());
     o->setProperty ("scanning", library.isScanning());
     o->setProperty ("name", sessionName());
+    o->setProperty ("banned", ratings->getNumBanned());
     return juce::var (o);
 }
 

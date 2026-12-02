@@ -10,7 +10,8 @@ namespace
     {
         juce::StringArray ids { ID::masterVol, ID::trim };
         for (int i = 0; i < ID::numLanes; ++i)
-            ids.addArray ({ ID::lane (i, ID::laneVol), ID::lane (i, ID::lanePan), ID::lane (i, ID::laneFilter) });
+            ids.addArray ({ ID::lane (i, ID::laneVol), ID::lane (i, ID::lanePan), ID::lane (i, ID::laneFilter),
+                            ID::lane (i, ID::laneSwing) });
         return ids;
     }
 
@@ -22,7 +23,7 @@ namespace
         return ids;
     }
 
-    juce::StringArray comboIds() { return { ID::keyRoot, ID::keyScale, ID::transients }; }
+    juce::StringArray comboIds() { return { ID::keyRoot, ID::keyScale, ID::transients, ID::fillEvery, ID::fillStyle }; }
 
     const char* mimeFor (const juce::String& file)
     {
@@ -134,9 +135,26 @@ juce::WebBrowserComponent::Options ManiaAudioProcessorEditor::buildOptions()
             lastVersion = -1;
             done (true);
         })
-        .withNativeFunction ("spin", [this] (Args, Done done)
+        .withNativeFunction ("spin", [this] (Args args, Done done)
         {
-            processor.session->spinAll();
+            const auto group = args.size() > 0 ? args[0].toString() : juce::String();
+            processor.session->spinGroup (group == "drums" ? mania::SpinGroup::drums
+                                        : group == "music" ? mania::SpinGroup::music : mania::SpinGroup::all);
+            done (true);
+        })
+        .withNativeFunction ("setFavourite", [this, laneArg] (Args args, Done done)
+        {
+            processor.session->setFavourite (laneArg (args), args.size() > 1 && (bool) args[1]);
+            done (true);
+        })
+        .withNativeFunction ("banLoop", [this, laneArg] (Args args, Done done)
+        {
+            processor.session->banAndRespin (laneArg (args));
+            done (true);
+        })
+        .withNativeFunction ("clearBans", [this] (Args, Done done)
+        {
+            processor.session->clearBans();
             done (true);
         })
         .withNativeFunction ("respin", [this, laneArg] (Args args, Done done)

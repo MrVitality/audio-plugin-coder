@@ -149,6 +149,23 @@ public:
             }
         }
 
+        beginTest ("Render: stretching to another tempo keeps the level");
+        {
+            const auto& kick = byName["Kick_126_Loop.wav"];
+            auto at126 = renderLoop (kick, 126.0, 48000.0, 0, formats);
+            auto at100 = renderLoop (kick, 100.0, 48000.0, 0, formats);
+            auto at150 = renderLoop (kick, 150.0, 48000.0, 0, formats);
+            expect (at126 && at100 && at150);
+            if (at126 && at100 && at150)
+            {
+                const float p126 = at126->audio.getMagnitude (0, at126->length());
+                const float p100 = at100->audio.getMagnitude (0, at100->length());
+                const float p150 = at150->audio.getMagnitude (0, at150->length());
+                logMessage ("peaks: 126 " + juce::String (p126, 3) + "  100 " + juce::String (p100, 3) + "  150 " + juce::String (p150, 3));
+                expect (p100 < p126 * 1.42f && p150 < p126 * 1.42f, "within +3 dB of the unstretched loop");
+            }
+        }
+
         //==========================================================================
         beginTest ("Playback maths: crop and nudge");
         {
@@ -237,6 +254,63 @@ public:
             float stopped = 0.0f;
             for (int blk = 0; blk < 5; ++blk) { out.clear(); t.ppq = 0; p.process (out, 0, 512, t, c); if (blk > 0) stopped = juce::jmax (stopped, out.getMagnitude (0, 512)); }
             expect (stopped < 1e-6f, "silent when the transport is stopped");
+        }
+
+        //==========================================================================
+        beginTest ("Swing: off-beat 16ths start later, pitch untouched");
+        {
+            const double spb = 0.5;   // 120 BPM
+            float g = 0.0f;
+            expectWithinAbsoluteError (LanePlayer::applySwing (0.30, 0.0f, spb, g), 0.30, 1e-12);
+            expectEquals (g, 1.0f);
+
+            // 100 % swing: the off-beat 16th (normally at beat 0.25) starts at 0.25 + 1/12
+            LanePlayer::applySwing (0.28, 1.0f, spb, g);
+            expectEquals (g, 0.0f, "gap before the delayed off-beat");
+            const double mapped = LanePlayer::applySwing (0.25 + 1.0 / 12.0 + 0.02, 1.0f, spb, g);
+            expectWithinAbsoluteError (mapped, 0.25 + 0.02, 1e-9, "off-beat slice plays from its start, same speed");
+            expectEquals (g, 1.0f);
+            LanePlayer::applySwing (0.10, 0.5f, spb, g);
+            expectEquals (g, 1.0f, "on-beat slice untouched");
+            expectWithinAbsoluteError (LanePlayer::applySwing (0.10, 0.5f, spb, g), 0.10, 1e-12);
+        }
+
+        beginTest ("Fills: swap / drop / roll on the last bar of the phrase");
+        {
+            const double sr = 48000;
+            auto a = makeRenderedLoop (test::makeClickLoop (sr, 120, 1), sr, 120, 1, 0, "main");
+            auto b = makeRenderedLoop (test::makeClickLoop (sr, 120, 2), sr, 120, 2, 0, "alt");
+            LaneSnapshot s; s.loop = a; s.altLoop = b; s.cropLen = 1; s.isDrum = true;
+            LaneControls c; c.fillEvery = 4; c.fillStyle = (int) LanePlayer::FillStyle::swap;
+
+            auto m = LanePlayer::map (s, c, 1.0, 0.5, true);            // bar 1: main loop
+            expect (m.loop == a.get());
+            m = LanePlayer::map (s, c, 12.5, 0.5, true);                // bar 4 (index 3): alt loop
+            expect (m.loop == b.get(), "swap in the phrase's last bar");
+            m = LanePlayer::map (s, c, 12.5, 0.5, false);               // export: no fills
+            expect (m.loop == a.get());
+            c.fillEvery = 8;
+            expect (LanePlayer::map (s, c, 12.5, 0.5, true).loop == a.get(), "8-bar phrase: bar 4 is normal");
+            expect (LanePlayer::map (s, c, 28.5, 0.5, true).loop == b.get(), "8-bar phrase: bar 8 swaps");
+
+            c.fillEvery = 4; c.fillStyle = (int) LanePlayer::FillStyle::drop;
+            s.isKick = true;
+            expectEquals (LanePlayer::map (s, c, 13.0, 0.5, true).gain, 0.0f, "kick dropped");
+            expectEquals (LanePlayer::map (s, c, 9.0, 0.5, true).gain, 1.0f, "kick plays outside the fill");
+            s.isKick = false;
+            expectEquals (LanePlayer::map (s, c, 13.0, 0.5, true).gain, 1.0f, "only the kick drops");
+
+            c.fillStyle = (int) LanePlayer::FillStyle::roll;
+            m = LanePlayer::map (s, c, 12.0 + 3.1, 0.5, true);          // beat 4 of the fill bar: 16th roll
+            expectWithinAbsoluteError (m.position, LanePlayer::readPosition (s, 12.0 + 3.0 + 0.1), 1e-6);
+            m = LanePlayer::map (s, c, 12.0 + 3.35, 0.5, true);         // repeats: 3.35 -> 3.10
+            expectWithinAbsoluteError (m.position, LanePlayer::readPosition (s, 12.0 + 3.0 + 0.1), 1e-6);
+            m = LanePlayer::map (s, c, 12.0 + 2.7, 0.5, true);          // beat 3: 8th roll, 2.7 -> 2.2
+            expectWithinAbsoluteError (m.position, LanePlayer::readPosition (s, 12.0 + 2.2), 1e-6);
+
+            s.isDrum = false;   // music lanes never take part
+            c.fillStyle = (int) LanePlayer::FillStyle::swap;
+            expect (LanePlayer::map (s, c, 12.5, 0.5, true).loop == a.get());
         }
 
         //==========================================================================

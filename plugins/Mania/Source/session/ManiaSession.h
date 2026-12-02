@@ -2,6 +2,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 #include "library/LoopLibrary.h"
+#include "library/LoopRatings.h"
 #include "engine/LanePlayer.h"
 #include <array>
 #include <map>
@@ -10,6 +11,15 @@
 namespace mania
 {
     constexpr int numLanes = 9;
+
+    // MIDI note map (C1 = 36, as labelled in Ableton Live)
+    constexpr int midiSpinAll = 36;       // C1
+    constexpr int midiSpinDrums = 37;     // C#1
+    constexpr int midiSpinMusic = 38;     // D1
+    constexpr int midiMuteFirst = 48;     // C2 .. G#2: toggle mute, lanes 1-9
+    constexpr int midiRespinFirst = 60;   // C3 .. G#3: re-spin lanes 1-9
+
+    enum class SpinGroup { all, drums, music };
 
     /** Everything Mania does between the UI and the audio thread (message thread only):
         lane state (undoable ValueTree), packs, SPIN / KEY, background rendering, snapshots for
@@ -26,7 +36,11 @@ namespace mania
         //==============================================================================
         // Actions (message thread). Each is one undo step.
         void spinAll();
+        void spinGroup (SpinGroup);
         void respin (int lane);
+        void setFavourite (int lane, bool);
+        void banAndRespin (int lane);
+        void clearBans();
         void setLaneType (int lane, LoopType);
         void setCrop (int lane, int startBar, int lengthBars);
         void setNudge (int lane, int steps);
@@ -49,6 +63,10 @@ namespace mania
         // Host format (called by the processor; any thread)
         void setHostFormat (double bpm, double sampleRate);
 
+        /** Audio thread: a MIDI note-on. Handled on the message thread a moment later. */
+        void queueMidiNote (int note) noexcept;
+        void handleMidiNote (int note);   // message thread (also used by tests)
+
         //==============================================================================
         // UI model
         juce::var getLanesJson() const;
@@ -66,6 +84,7 @@ namespace mania
             int semitones = 0;
             RenderedLoopPtr rendered;
             bool rendering = false;
+            juce::String altName;
         };
 
         juce::ValueTree lane (int i) const   { return state.getChildWithName ("LANES").getChild (i); }
@@ -74,6 +93,9 @@ namespace mania
         bool laneLocked (int i) const;
         LaneControls laneControls (int i, bool forExport) const;
 
+        std::optional<LoopInfo> pickLoop (const std::vector<LoopInfo>& pool, LoopType, const std::set<juce::String>& avoid);
+        void assignLane (int i, const std::vector<LoopInfo>& pool, std::set<juce::String>& takenThisSpin);
+        void drainMidi();
         void refreshLane (int i);
         void refreshAllLanes();
         void requestRender (const LoopInfo&, int semitones, const juce::String& key);
@@ -99,7 +121,11 @@ namespace mania
 
         juce::ValueTree state;
         LoopLibrary library;
+        juce::SharedResourcePointer<LoopRatings> ratings;
         juce::Random rng;
+
+        juce::AbstractFifo midiFifo { 256 };
+        std::array<int, 256> midiNotes {};
 
         std::array<LaneView, numLanes> views;
         std::array<LaneSnapshotPtr, numLanes> published;

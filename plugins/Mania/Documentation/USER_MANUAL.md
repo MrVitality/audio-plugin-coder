@@ -29,18 +29,18 @@ Mania is an **instrument**. Put it on a MIDI track. It needs no MIDI notes: it p
 |---|---|
 | **Header** | Pack and loop counts · ADD PACK · NEW · OPEN · SAVE · **KEY** with root and MIN/MAJ · Undo / Redo · Live's tempo |
 | **Lanes 1–9** | KICK, BASS, HATS, CLAP, PERC, PERC, TOPS, LEAD, VOCAL. Each row shows its loop, tempo, bar count and key, with a waveform and moving playhead |
-| **Footer** | TRANSIENTS (OFF/S/M/L) + TRIM · LIMIT (safety limiter) · **SPIN** · DRAG ALL · MASTER |
+| **Footer** | TRANSIENTS (OFF/S/M/L) + TRIM · LIMIT (safety limiter) · **FILL** (OFF/4/8) + STYLE (SWAP/DROP/ROLL) · **DRUMS / MUSIC** · **SPIN** · DRAG ALL · MASTER |
 
 ### Lane controls
 
 | Control | Action |
 |---|---|
-| **Lane name ▾** | Change what the lane plays (any lane can be any type), show the loop's file in Explorer, or open the exports folder |
+| **Lane name ▾** | Change what the lane plays (any lane can be any type), mark the loop ☆ **Favourite**, **Ban** it, **Clear all bans**, show the loop's file in Explorer, or open the exports folder |
 | **LOCK** | SPIN leaves this lane alone. Re-spin still works on it |
 | **Dice** | Re-spin just this lane |
 | **M / S** | Mute / solo |
 | **VOL / FLT** | Lane volume; one-knob DJ filter (left = low-pass, centre = off, right = high-pass) |
-| **⌄** | Opens PAN, CROP START, LENGTH (1/2/4/8 bars), NUDGE (±15 sixteenths) and SHOW IN EXPLORER |
+| **⌄** | Opens PAN, **SWING**, CROP START, LENGTH (1/2/4/8 bars), NUDGE (±15 sixteenths) and SHOW IN EXPLORER |
 | **Waveform** | Drag the crop edges directly on the waveform |
 | **DRAG** | Drag this loop into Live as audio |
 
@@ -92,7 +92,41 @@ A retuned loop shows its badge as `G#m → Am`.
 
 TRANSIENTS shortens each drum hit: **S** is snappy (~60 ms), **M** is medium (~120 ms) and **L** is loose (~220 ms). **TRIM** scales that time from 50% to 150%. KICK, BASS, LEAD and VOCAL lanes are never gated, so the low end and melodies stay whole.
 
-## 7. Exporting to Live (DRAG)
+## 7. Groove extras
+
+**Swing.** Each lane has a SWING knob in its ⌄ drawer, from 0 to 100%. It pushes every off-beat 16th later; 100% is a triplet shuffle. The slices keep their pitch, so it works best on hats, percussion and tops. Exports include swing.
+
+**SPIN DRUMS / SPIN MUSIC.** DRUMS re-rolls KICK, HATS, CLAP, PERC and TOPS. MUSIC re-rolls BASS, LEAD and VOCAL. Both leave locked lanes alone and count lanes by their current type.
+
+**Favourite / ban.** In a lane's ▾ menu:
+- **☆ Favourite** makes SPIN pick that loop about three times as often.
+- **Ban this loop** makes SPIN never pick it again, and re-spins the lane straight away.
+- **Clear all bans** brings every banned loop back.
+
+Ratings stick across all your Live sets.
+
+**Fills.** Set **FILL** to 4 or 8. The last bar of every 4- or 8-bar phrase becomes a fill on the drum lanes:
+- **SWAP**: each drum lane plays an alternate loop that SPIN picked for it (hover the file name to see which).
+- **DROP**: the kick drops out for the bar.
+- **ROLL**: beat 3 stutters in 8ths and beat 4 in 16ths, a classic build.
+
+Fills follow Live's bars, so they land where your arrangement's phrases do. Exports never include fills.
+
+## 8. MIDI control
+
+Mania listens to MIDI notes on its own track. In Live, arm the track or play a MIDI clip on it.
+
+| Note | Action |
+|---|---|
+| **C1** | SPIN |
+| **C#1** | SPIN drums |
+| **D1** | SPIN music |
+| **C2 – G#2** | Mute / unmute lanes 1 – 9 |
+| **C3 – G#3** | Re-spin lanes 1 – 9 |
+
+Tip: put C1 at the start of every 8th bar in a MIDI clip and the groove changes itself through the track. Mute changes show up in Live like a knob move.
+
+## 9. Exporting to Live (DRAG)
 
 - **DRAG** on a lane renders that loop exactly as you hear it: tempo, key, crop, nudge, gate, filter, volume and pan all included. It renders the cropped length.
 - **DRAG ALL** does the same for every lane that's audible. Muted lanes, and non-solo lanes while something is soloed, are left out.
@@ -101,7 +135,7 @@ TRANSIENTS shortens each drum hit: **S** is snappy (~60 ms), **M** is medium (~1
 
 > If dragging from the plugin window doesn't drop into Live on your system, open the lane menu (**▾ → Open exports folder**) and drag the file from Explorer. The audio is identical.
 
-## 8. Sessions and undo
+## 10. Sessions and undo
 
 - **Undo / Redo** (buttons, or **Ctrl+Z** / **Ctrl+Shift+Z**) steps back through:
   - SPIN and re-spins;
@@ -114,7 +148,7 @@ TRANSIENTS shortens each drum hit: **S** is snappy (~60 ms), **M** is medium (~1
 - **SAVE / OPEN** writes or reads a `.mania` session file, so you can move a groove between sets.
 - **NEW** clears packs and lanes. Undo brings them back.
 
-## 9. Keyboard (when Mania's window has focus)
+## 11. Keyboard (when Mania's window has focus)
 
 | Key | Action |
 |---|---|
@@ -124,19 +158,19 @@ TRANSIENTS shortens each drum hit: **S** is snappy (~60 ms), **M** is medium (~1
 | Ctrl+Z / Ctrl+Shift+Z | Undo / Redo |
 | Esc | Close the open menu or drawer |
 
-## 10. Sound and safety
+## 12. Sound and safety
 
 - **Loop changes are quantised.** A new loop starts on the next bar line with a 10 ms crossfade, so nothing clicks or jumps.
 - **The mix bus has 6 dB of headroom** before MASTER. The **LIMIT** safety limiter (on by default) holds peaks at −0.3 dBFS.
 - **Following Live's tempo:** Mania re-renders loops in the background, and the old ones keep playing until the new ones are ready.
 
-## 11. Honest limits
+## 13. Honest limits
 
 - **File names decide the lane and the key.** Badly named packs put loops in the wrong lane, or in no lane. If a lane says "No loop in your packs is named for VOCAL", click the lane name and pick another type.
 - **Loops must be bounced to whole bars.** Badly cut loops can drift. Packs with the BPM in the file name load most reliably.
 - **Mania builds the groove; you finish the track.**
 
-## 12. Troubleshooting
+## 14. Troubleshooting
 
 | Problem | Fix |
 |---|---|
@@ -145,3 +179,5 @@ TRANSIENTS shortens each drum hit: **S** is snappy (~60 ms), **M** is medium (~1
 | A lane is empty | No file in your packs is named for that lane type. Change the lane type or add a pack |
 | "Loop missing" | The pack was moved or renamed. Add it again, or spin |
 | Drag doesn't drop into Live | Use **▾ → Open exports folder** and drag from Explorer |
+| MIDI notes do nothing | Arm Mania's track (or play a clip on it), and check the notes are C1 / C2 / C3 as Live names them |
+| SWAP fill sounds the same | That lane's pack has only one loop of its type, so there's no alternate. Add a pack |

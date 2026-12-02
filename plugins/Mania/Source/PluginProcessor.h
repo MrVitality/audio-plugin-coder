@@ -26,7 +26,7 @@ public:
 
     //==============================================================================
     const juce::String getName() const override { return JucePlugin_Name; }
-    bool acceptsMidi() const override { return false; }
+    bool acceptsMidi() const override { return true; }   // notes trigger SPIN / mutes / re-spins
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
@@ -69,12 +69,15 @@ private:
         std::atomic<float>* filter = nullptr;
         std::atomic<float>* mute = nullptr;
         std::atomic<float>* solo = nullptr;
+        std::atomic<float>* swing = nullptr;
     };
     std::array<LaneParams, mania::numLanes> laneParams;
     std::atomic<float>* masterVolParam = nullptr;
     std::atomic<float>* limiterParam = nullptr;
     std::atomic<float>* transientsParam = nullptr;
     std::atomic<float>* trimParam = nullptr;
+    std::atomic<float>* fillEveryParam = nullptr;
+    std::atomic<float>* fillStyleParam = nullptr;
 
     juce::dsp::Limiter<float> limiter;
     juce::SmoothedValue<float> masterGain;

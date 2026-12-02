@@ -23,6 +23,8 @@ Lane index `N` runs from 1 to 9: KICK, BASS, HATS, CLAP, PERC1, PERC2, TOPS, LEA
 | `transients` | Transients | Choice | OFF, S, M, L | OFF | - |
 | `trim` | Trim | Float | 0.0 to 100.0 | 50.0 | % |
 | `limiter_on` | Safety Limiter | Bool | off / on | on | - |
+| `fill_every` | Fill Every | Choice | Off, 4 bars, 8 bars | Off | - |
+| `fill_style` | Fill Style | Choice | Swap, Drop, Roll | Swap | - |
 
 ### Per lane (×9, `N` = 1-9)
 
@@ -34,8 +36,9 @@ Lane index `N` runs from 1 to 9: KICK, BASS, HATS, CLAP, PERC1, PERC2, TOPS, LEA
 | `lane{N}_mute` | Lane Mute | Bool | off / on | off | - |
 | `lane{N}_solo` | Lane Solo | Bool | off / on | off | - |
 | `lane{N}_lock` | Lane Lock | Bool | off / on | off | - |
+| `lane{N}_swing` | Lane Swing | Float | 0.0 to 100.0 | 0.0 | % |
 
-That makes 7 + (6 × 9) = **61 parameters**.
+That makes 9 + (7 × 9) = **72 parameters**. The VST3 adds a bypass parameter, and MIDI-CC parameter emulation is turned off.
 
 **Parameter notes**
 - `transients` sets the gate hold per hit: S ≈ 60 ms, M ≈ 120 ms, L ≈ 220 ms. `trim` scales it between 0.5× and 1.5×.
@@ -57,6 +60,7 @@ That makes 7 + (6 × 9) = **61 parameters**.
 | `cropStartBar` | Int | 0 to 7 | 0 |
 | `cropLengthBars` | Int | 1, 2, 4, 8 | the loop's full length |
 | `nudgeSteps` | Int | -15 to +15 (1/16 notes, wraps) | 0 |
+| `alt` | String (pool id) | Drum lanes: the alternate loop FILL "Swap" plays (picked at SPIN) | empty |
 
 ### Global
 
@@ -139,3 +143,39 @@ When `key_on` is on, for each lane picked by SPIN or re-spin:
 - Files go to `%USERPROFILE%\Music\Mania\Exports\<sessionName>\<Lane>_<bpm>_<key>_<shortHash>.wav`.
 - DRAG ALL renders all non-empty, non-muted lanes and drags them as a multi-file drop.
 - There is a single `canExport()` check that always returns true in v1. It is the seam for future licensing.
+
+## F. Extras (v0.1 additions)
+
+**Swing** (`lane{N}_swing`)
+- Swing works on the 16th grid inside each 8th note. The off-beat 16th starts swing/3 of a 16th later, so 100 % is a triplet shuffle.
+- The off-beat slice plays at normal speed, so pitch never changes. The gap before it is a 3 ms fade.
+- It works best on drum lanes. It applies to playback and to exports.
+
+**SPIN groups**
+- Drums: KICK, HATS, CLAP, PERC, TOPS.
+- Music: BASS, LEAD, VOCAL.
+- The group is decided by each lane's current type. LOCK is respected.
+
+**Fills** (`fill_every`, `fill_style`)
+- A fill plays in the last bar of every 4- or 8-bar phrase, counted from the host's bar 1. Only drum lanes take part.
+- Swap: drum lanes play their alternate loop (`alt`). A lane with no alternate plays normally.
+- Drop: the KICK lane fades out over 5 ms for the bar.
+- Roll: beat 3 repeats its first 8th, then beat 4 repeats its first 16th, with 2 ms slice fades.
+- Exports never include fills.
+
+**Favourite / ban**
+- Ratings are global, stored at `<user app data>/Mania/LoopRatings.xml` and keyed by loop id.
+- Banned loops are never picked. Favourites are 3 times as likely. "Ban" also re-spins the lane.
+- Ratings are not part of a session's undo history.
+
+**MIDI map** (note-on, any channel; C1 = 36, as Ableton Live labels it)
+
+| Note | Action |
+| :--- | :--- |
+| C1 (36) | SPIN |
+| C#1 (37) | SPIN drums |
+| D1 (38) | SPIN music |
+| C2-G#2 (48-56) | Toggle mute, lanes 1-9 (the change shows in the DAW like a knob move) |
+| C3-G#3 (60-68) | Re-spin lanes 1-9 |
+
+Notes are queued on the audio thread and handled on the message thread at 50 Hz. Loop changes still land on the next bar line.
