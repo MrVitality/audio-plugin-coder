@@ -1,9 +1,9 @@
 {
   "plugin_name": "Mania",
   "version": "v0.0.0",
-  "current_phase": "ideation_complete",
-  "ui_framework": "pending",
-  "complexity_score": 5,
+  "current_phase": "plan_complete",
+  "ui_framework": "webview",
+  "complexity_score": 4,
   "created_at": "2026-12-02T00:00:00Z",
   "last_modified": "2026-12-02T00:00:00Z",
   "phase_history": [
@@ -11,22 +11,28 @@
       "phase": "ideation",
       "completed_at": "2026-12-02T00:00:00Z",
       "notes": "Loop-groove instrument modelled on Loopworm's behaviour, Manix Entertainment branding. 9 lanes, SPIN/LOCK, KEY retune, tempo lock, crop/nudge, transient gate, drag-to-DAW export, .zip packs, session save + undo/redo. Windows VST3. User prefers WebView UI. Styling taken from manixentertainment.com (see .ideas/brand-reference.md); no logos in UI."
+    },
+    {
+      "phase": "plan",
+      "completed_at": "2026-12-02T00:00:00Z",
+      "framework_selected": "webview",
+      "notes": "Instrument with off-thread render pipeline (Signalsmith Stretch, MIT) and lock-free bar-quantised lane swaps. 9 implementation phases; drag-out from WebView2 is the top risk and is prototyped first."
     }
   ],
   "validation": {
     "creative_brief_exists": true,
     "parameter_spec_exists": true,
-    "architecture_defined": false,
-    "ui_framework_selected": false,
+    "architecture_defined": true,
+    "ui_framework_selected": true,
     "design_complete": false,
     "code_complete": false,
     "tests_passed": false,
     "ship_ready": false
   },
   "framework_selection": {
-    "decision": "pending",
-    "rationale": "User requested WebView during ideation; to be confirmed in /plan.",
-    "implementation_strategy": "pending"
+    "decision": "webview",
+    "rationale": "Dense interactive UI (9 waveform lanes, drag handles, crop/nudge editing, scan progress) and brand-matched styling from manixentertainment.com; user chose WebView; repo has a shipped WebView2 reference (CloudWash).",
+    "implementation_strategy": "phased"
   },
   "error_recovery": {
     "last_backup": null,
