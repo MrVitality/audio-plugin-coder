@@ -18,6 +18,7 @@ namespace
         void prepareToPlay (double, int) override {}
         void releaseResources() override {}
         void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
+        using AudioProcessor::processBlock;
         double getTailLengthSeconds() const override { return 0; }
         bool acceptsMidi() const override { return false; }
         bool producesMidi() const override { return false; }
@@ -70,9 +71,9 @@ public:
         dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ManiaSessionTests");
         dir.deleteRecursively();
         const double sr = 44100;
-        auto write = [&] (const char* name, double bpm, int bars, float tone = 0.0f)
+        auto write = [&] (const char* fileName, double bpm, int bars, float tone = 0.0f)
         {
-            test::writeWav (dir.getChildFile ("Pack A").getChildFile (name), test::makeClickLoop (sr, bpm, bars, tone), sr);
+            test::writeWav (dir.getChildFile ("Pack A").getChildFile (fileName), test::makeClickLoop (sr, bpm, bars, tone), sr);
         };
         write ("Kick_126_Loop_01.wav", 126, 2);
         write ("Kick_124_Loop_02.wav", 124, 1);

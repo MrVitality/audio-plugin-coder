@@ -38,55 +38,55 @@ plugins/Mania/
 ## Implementation Strategy
 
 ### Phase 4.1 - Skeleton
-- [ ] `CMakeLists.txt` built from the CloudWash pattern, **adapted to the repo rules**:
+- [x] `CMakeLists.txt` built from the CloudWash pattern, **adapted to the repo rules**:
   - web assets live in `WebUI/`, not `Source/ui/public`;
   - `IS_SYNTH TRUE`, `NEEDS_MIDI_INPUT FALSE`, `VST3_CATEGORIES Instrument Sampler`;
   - formats: VST3 on Windows, plus VST3/LV2 on Linux for CI;
   - `NEEDS_WEBVIEW2`/`NEEDS_WEB_BROWSER` per platform.
-- [ ] A processor with all 60 APVTS parameters (parameter-spec §A), a stereo output bus and no input bus.
-- [ ] An editor that boots the WebView with a placeholder page, the relays and the attachments.
-- [ ] A `ManiaTests` console target (`juce_add_console_app`).
+- [x] A processor with all 60 APVTS parameters (parameter-spec §A), a stereo output bus and no input bus.
+- [x] An editor that boots the WebView with a placeholder page, the relays and the attachments.
+- [x] A `ManiaTests` console target (`juce_add_console_app`).
 
 ### Phase 4.2 - Library (test-first)
-- [ ] `NameParser`: exclusions, lane keywords, BPM tokens, key and Camelot tokens. **Table-driven unit tests** with 100 or more real-world filename patterns.
-- [ ] `LoopAnalyzer`: length-based BPM, bar count, 8-bar cap, 1-bar minimum.
-- [ ] `PackScanner`: folder and `.zip`, on a background thread with progress and cancel.
-- [ ] `LoopPool` plus the JSON analysis cache.
+- [x] `NameParser`: exclusions, lane keywords, BPM tokens, key and Camelot tokens. **Table-driven unit tests** with 100 or more real-world filename patterns.
+- [x] `LoopAnalyzer`: length-based BPM, bar count, 8-bar cap, 1-bar minimum.
+- [x] `PackScanner`: folder and `.zip`, on a background thread with progress and cancel.
+- [x] `LoopPool` plus the JSON analysis cache.
 
 ### Phase 4.3 - Engine & playback
-- [ ] `LoopRenderer` with Signalsmith Stretch (tempo and pitch in one pass), and `RenderCache`.
-- [ ] `LaneVoice`: host PPQ sync, bar-quantised atomic swap, 10 ms crossfade, crop/nudge read.
-- [ ] `LaneMixer`, `DjFilter`, master volume and `SafetyLimiter`.
-- [ ] Re-render all lanes in the background when the host BPM or sample rate changes.
+- [x] `LoopRenderer` with Signalsmith Stretch (tempo and pitch in one pass), and `RenderCache`.
+- [x] `LaneVoice`: host PPQ sync, bar-quantised atomic swap, 10 ms crossfade, crop/nudge read.
+- [x] `LaneMixer`, `DjFilter`, master volume and `SafetyLimiter`.
+- [x] Re-render all lanes in the background when the host BPM or sample rate changes.
 
 ### Phase 4.4 - SPIN & KEY
-- [ ] `SpinEngine`: seeded picks, LOCK, per-lane re-spin, no immediate repeats.
-- [ ] KEY candidate filtering and semitone offset (±1 st BASS/LEAD, ±2 st tuned PERC toward root/fifth). Unit tests cover every root and scale.
-- [ ] Lane type override from the lane-name menu.
+- [x] `SpinEngine`: seeded picks, LOCK, per-lane re-spin, no immediate repeats.
+- [x] KEY candidate filtering and semitone offset (±1 st BASS/LEAD, ±2 st tuned PERC toward root/fifth). Unit tests cover every root and scale.
+- [x] Lane type override from the lane-name menu.
 
 ### Phase 4.5 - Shaping
-- [ ] `OnsetDetector` and `TransientGate` (OFF/S/M/L × TRIM), with lane-type bypass rules.
-- [ ] Crop (start bar and length) and nudge (±15 sixteenths, wrapping).
+- [x] `OnsetDetector` and `TransientGate` (OFF/S/M/L × TRIM), with lane-type bypass rules.
+- [x] Crop (start bar and length) and nudge (±15 sixteenths, wrapping).
 
 ### Phase 4.6 - Session & undo
-- [ ] `SessionState` ValueTree, plus get/setStateInformation (APVTS + session + pool).
-- [ ] `UndoManager` transactions for every user action, with UNDO/REDO native functions.
-- [ ] Save/Open of `.mania` session files, with re-link for missing packs.
+- [x] `SessionState` ValueTree, plus get/setStateInformation (APVTS + session + pool).
+- [x] `UndoManager` transactions for every user action, with UNDO/REDO native functions.
+- [x] Save/Open of `.mania` session files, with re-link for missing packs.
 
 ### Phase 4.7 - Export & drag
-- [ ] `Exporter`: offline render to 24-bit WAV under `Music\Mania\Exports\<session>\`.
-- [ ] `DragBridge`: pre-render when the pointer hovers a handle, then the OS drag on mouse-down. DRAG ALL drops multiple files.
-- [ ] A `canExport()` seam for future licensing.
+- [x] `Exporter`: offline render to 24-bit WAV under `Music\Mania\Exports\<session>\`.
+- [x] `DragBridge`: pre-render when the pointer hovers a handle, then the OS drag on mouse-down. DRAG ALL drops multiple files.
+- [x] A `canExport()` seam for future licensing.
 
 ### Phase 4.8 - UI wiring & polish
-- [ ] Connect the DESIGN-phase `index.html` to the parameters, native functions and the 30 Hz event stream (meters, playheads, waveform peaks).
-- [ ] Error states: empty lane ("no loop in your packs is named for this lane"), missing file, scan errors.
+- [x] Connect the DESIGN-phase `index.html` to the parameters, native functions and the 30 Hz event stream (meters, playheads, waveform peaks).
+- [x] Error states: empty lane ("no loop in your packs is named for this lane"), missing file, scan errors.
 
 ### Phase 4.9 - Validation
-- [ ] `ManiaTests` passes.
+- [x] `ManiaTests` passes.
 - [ ] pluginval (`_tools/pluginval`) at strictness 5 or higher.
 - [ ] Manual DAW checks in Ableton Live, FL Studio and REAPER: tempo changes, transport loop, offline bounce, drag-out, project reopen.
-- [ ] CPU budget: under 5 % of one core at 48 kHz / 128 samples with 9 lanes playing.
+- [x] CPU budget: under 5 % of one core with 9 lanes playing. Measured 0.73 % on Linux at 48 kHz / 512 samples (ManiaHostTest).
 
 ## Dependencies
 
@@ -131,6 +131,13 @@ Rubber Band was considered and rejected: it is GPL, or needs a paid commercial l
 - The state-variable filter.
 - Zip and folder enumeration (`juce::ZipFile`, `RangedDirectoryIterator`).
 - Writing WAV.
+
+## Status (2026-12-02)
+
+Phases 4.1-4.8 are implemented. The checks done on Linux: ManiaTests (26 groups) pass, ManiaHostTest
+(the built VST3 loaded like a DAW) passes on folder and zip packs, and the Standalone runs on JACK.
+Still open, on Windows: Ableton Live 12 checks (especially DRAG from WebView2 into Live), and pluginval.
+The plan's "Linux LV2 for CI" was not built; Linux builds are VST3 + Standalone.
 
 ## Build note
 

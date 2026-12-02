@@ -128,6 +128,12 @@ juce::WebBrowserComponent::Options ManiaAudioProcessorEditor::buildOptions()
             o->setProperty ("build", __DATE__);
             done (juce::var (o));
         })
+        .withNativeFunction ("requestState", [this] (Args, Done done)
+        {
+            // The page calls this once its listeners are ready; the next timer tick resends everything.
+            lastVersion = -1;
+            done (true);
+        })
         .withNativeFunction ("spin", [this] (Args, Done done)
         {
             processor.session->spinAll();

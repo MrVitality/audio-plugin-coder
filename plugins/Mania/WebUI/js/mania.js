@@ -669,6 +669,7 @@ function setMeter(m, v, l) {
 $("#mode_text").textContent = IS_PLUGIN ? "plugin" : "preview";
 if (IS_PLUGIN) {
   bindHostParameters();
+  native("requestState");   // lanes / session events sent before this page loaded were lost
   native("getBuildInfo").then(info => { if (info) $("#build_text").textContent = `Mania v${info.version} \u00b7 ${info.build}`; });
 } else {
   buildPool(); lanes.forEach(l => l.previewSpin(true));

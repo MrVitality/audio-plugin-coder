@@ -1,5 +1,6 @@
 #include "ManiaSession.h"
 #include "ParameterIDs.hpp"
+#include <algorithm>
 
 namespace mania
 {

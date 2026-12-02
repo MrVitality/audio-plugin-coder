@@ -8,28 +8,28 @@ class NamingTests : public juce::UnitTest
 public:
     NamingTests() : juce::UnitTest ("Loop naming", "Mania") {}
 
-    void expectType (const char* name, LoopType t)
+    void expectType (const char* fileName, LoopType t)
     {
-        const auto p = parseFileName (name);
-        expect (! p.excluded, juce::String ("should not be excluded: ") + name);
-        expectEquals (juce::String (toString (p.type)), juce::String (toString (t)), name);
+        const auto p = parseFileName (fileName);
+        expect (! p.excluded, juce::String ("should not be excluded: ") + fileName);
+        expectEquals (juce::String (toString (p.type)), juce::String (toString (t)), fileName);
     }
 
-    void expectExcluded (const char* name)
+    void expectExcluded (const char* fileName)
     {
-        expect (parseFileName (name).excluded, juce::String ("should be excluded: ") + name);
+        expect (parseFileName (fileName).excluded, juce::String ("should be excluded: ") + fileName);
     }
 
-    void expectKey (const char* name, const char* key)
+    void expectKey (const char* fileName, const char* key)
     {
-        expectEquals (parseFileName (name).key.toString(), juce::String (key), name);
+        expectEquals (parseFileName (fileName).key.toString(), juce::String (key), fileName);
     }
 
-    void expectBpm (const char* name, double bpm)
+    void expectBpm (const char* fileName, double bpm)
     {
-        const auto p = parseFileName (name);
-        expect (p.bpm.has_value(), juce::String ("no bpm: ") + name);
-        if (p.bpm) expectWithinAbsoluteError (*p.bpm, bpm, 0.001, name);
+        const auto p = parseFileName (fileName);
+        expect (p.bpm.has_value(), juce::String ("no bpm: ") + fileName);
+        if (p.bpm) expectWithinAbsoluteError (*p.bpm, bpm, 0.001, fileName);
     }
 
     void runTest() override

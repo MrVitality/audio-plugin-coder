@@ -1,4 +1,6 @@
 #include "LanePlayer.h"
+#include <algorithm>
+#include <cmath>
 
 namespace mania
 {

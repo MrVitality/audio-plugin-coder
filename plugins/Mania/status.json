@@ -1,11 +1,11 @@
 {
   "plugin_name": "Mania",
   "version": "v0.1.0",
-  "current_phase": "design_complete",
+  "current_phase": "code_complete",
   "ui_framework": "webview",
   "complexity_score": 4,
   "created_at": "2026-12-02T00:00:00Z",
-  "last_modified": "2026-12-02T15:30:00Z",
+  "last_modified": "2026-12-02T21:00:00Z",
   "phase_history": [
     {
       "phase": "ideation",
@@ -27,6 +27,11 @@
       "phase": "code_4.0_webview_conversion",
       "completed_at": "2026-12-02T15:30:00Z",
       "notes": "WebUI/ production UI + C++ skeleton (61 params, relays/attachments, undo/redo natives, hostInfo events). Builds on Linux (VST3+Standalone); Standalone renders UI. Awaiting user approval before DSP (Phase 4.1+)."
+    },
+    {
+      "phase": "code",
+      "completed_at": "2026-12-02T21:00:00Z",
+      "notes": "Engine complete: pack scanning (folder/zip), name parsing, tempo/KEY rendering (Signalsmith), host-synced lanes with bar-quantised swaps, gate, DJ filter, mixer, limiter, undoable session, .mania files, export + drag, UI wiring. Windows DAW validation pending."
     }
   ],
   "validation": {
@@ -35,9 +40,10 @@
     "architecture_defined": true,
     "ui_framework_selected": true,
     "design_complete": true,
-    "code_complete": false,
+    "code_complete": true,
     "tests_passed": false,
-    "ship_ready": false
+    "ship_ready": false,
+    "tests_note": "Linux: ManiaTests 26/26, ManiaHostTest (real VST3) pass on folder + zip packs. Windows/Ableton Live 12 checks pending."
   },
   "framework_selection": {
     "decision": "webview",

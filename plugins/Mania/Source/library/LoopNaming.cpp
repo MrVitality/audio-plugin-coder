@@ -1,5 +1,6 @@
 #include "LoopNaming.h"
 #include <cmath>
+#include <cstring>
 
 namespace mania
 {

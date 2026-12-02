@@ -3,6 +3,7 @@
 //   ManiaHostTest <path to Mania.vst3> <pack folder or zip>
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_gui_basics/juce_gui_basics.h>
+#include <cstdio>
 
 namespace
 {
@@ -145,6 +146,21 @@ int main (int argc, char** argv)
 
     runSeconds (3.0, peak);
     check (peak > 0.1f && peak < 0.98f, "steady groove below the safety limiter ceiling (peak " + juce::String (peak, 3) + ")");
+
+    // CPU: process 10 s of audio with every lane playing and compare to real time
+    {
+        const int blocks = (int) (10.0 * sr / block);
+        const auto start = juce::Time::getHighResolutionTicks();
+        for (int b = 0; b < blocks; ++b)
+        {
+            buffer.clear();
+            plugin->processBlock (buffer, midi);
+            playHead.ppq += block * playHead.bpm / 60.0 / sr;
+        }
+        const double secs = juce::Time::highResolutionTicksToSeconds (juce::Time::getHighResolutionTicks() - start);
+        const double cpu = 100.0 * secs / 10.0;
+        check (cpu < 5.0, "CPU with all lanes playing: " + juce::String (cpu, 2) + " % of one core (48 kHz, " + juce::String (block) + " samples)");
+    }
 
     // Saved state names a loop on every lane
     {
