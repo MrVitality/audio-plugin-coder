@@ -48,7 +48,12 @@ if ($state.current_phase -ne "code_complete" -and -not $SkipTests) {
 # 1. Configure with error monitoring
 Write-Host "Configuring build..." -ForegroundColor Yellow
 $visageFlag = if ($UseVisage) { "-DAPC_ENABLE_VISAGE:BOOL=ON" } else { "" }
-$configureCommand = "cmake -S `"$RootPath`" -B `"$BuildDir`" -G `"Visual Studio 17 2022`" -A x64 --fresh $visageFlag"
+# Auto-detect Visual Studio version
+$vsGenerator = "Visual Studio 17 2022"
+$vsCheck = cmake --help 2>&1 | Select-String "Visual Studio 18 2026"
+if ($vsCheck) { $vsGenerator = "Visual Studio 18 2026" }
+
+$configureCommand = "cmake -S `"$RootPath`" -B `"$BuildDir`" -G `"$vsGenerator`" -A x64 --fresh $visageFlag"
 $configResult = Invoke-MonitoredCommand -Command $configureCommand -ShowOutput -ThrowOnError
 
 if ($configResult.Errors.Count -gt 0) {
