@@ -42,6 +42,12 @@ function Get-VsGenerator([string]$Override) {
             16 { return "Visual Studio 16 2019" }
         }
     }
+    # Fallback without vswhere: prefer VS 2026 if this CMake knows its generator.
+    $cmakeHelp = cmake --help 2>&1 | Out-String
+    if ($cmakeHelp -match "Visual Studio 18 2026") {
+        Write-Warning "vswhere not found; assuming Visual Studio 2026 (override with -Generator if wrong)."
+        return "Visual Studio 18 2026"
+    }
     Write-Warning "Could not detect Visual Studio with C++ tools; defaulting to Visual Studio 17 2022."
     return "Visual Studio 17 2022"
 }

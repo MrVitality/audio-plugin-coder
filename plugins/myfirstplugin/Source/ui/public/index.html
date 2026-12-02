@@ -1,0 +1,581 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>myfirstplugin</title>
+  <script type="module" src="js/index.js"></script>
+  <style>
+    :root {
+      --bg: #0D0D12;
+      --surface: #16161E;
+      --surface-raised: #1E1E28;
+      --border: #2A2A36;
+      --blue: #00BBFF;
+      --blue-dim: #006688;
+      --coral: #FF4466;
+      --coral-dim: #882233;
+      --gold: #FFD700;
+      --text-primary: #E8E8EE;
+      --text-secondary: #8888AA;
+      --text-value: #FFFFFF;
+      --gap-xs: 4px;
+      --gap-sm: 8px;
+      --gap-md: 12px;
+      --gap-lg: 16px;
+      --gap-xl: 20px;
+      --cat-kick: #FF4466;
+      --cat-snare: #00BBFF;
+      --cat-hihat: #FFD700;
+      --cat-bass: #FF6B35;
+      --cat-vocal: #BB66FF;
+      --cat-pad: #00FFAA;
+      --cat-fx: #FF00AA;
+      --cat-loop: #66CCFF;
+      --cat-oneshot: #888888;
+    }
+
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      background: var(--bg);
+      color: var(--text-primary);
+      font-family: 'Consolas', 'Courier New', 'SF Mono', monospace;
+      width: 1200px;
+      height: 800px;
+      overflow: hidden;
+      position: relative;
+    }
+
+    body::after {
+      content: '';
+      position: fixed;
+      inset: 0;
+      background: repeating-conic-gradient(#ffffff03 0 25%, transparent 0 50%) 0 0 / 2px 2px;
+      pointer-events: none;
+      opacity: 0.4;
+      z-index: 9999;
+    }
+
+    .header {
+      height: 40px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 var(--gap-lg);
+    }
+    .header-left { display: flex; align-items: center; gap: var(--gap-md); }
+    .logo { font-size: 13px; font-weight: 700; letter-spacing: 2px; text-transform: uppercase; color: var(--text-primary); }
+    .logo span { color: var(--blue); }
+    .header-center { display: flex; align-items: center; gap: var(--gap-sm); }
+    .btn {
+      background: var(--surface-raised);
+      border: 1px solid var(--border);
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      padding: 4px 12px;
+      border-radius: 3px;
+      cursor: pointer;
+      transition: all 150ms ease;
+    }
+    .btn:hover { border-color: var(--blue-dim); color: var(--text-primary); }
+    .btn.active { background: rgba(0,187,255,0.12); border-color: var(--blue); color: var(--blue); }
+    .scan-path { font-size: 9px; color: var(--text-secondary); max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .header-right { display: flex; align-items: center; gap: var(--gap-xs); }
+    .view-toggle { display: flex; gap: 0; }
+    .view-toggle .btn { border-radius: 0; border-right: none; }
+    .view-toggle .btn:first-child { border-radius: 3px 0 0 3px; }
+    .view-toggle .btn:last-child { border-radius: 0 3px 3px 0; border-right: 1px solid var(--border); }
+
+    .main {
+      display: grid;
+      grid-template-columns: 1fr 480px;
+      grid-template-rows: 1fr 1fr;
+      height: calc(800px - 40px - 24px);
+      gap: 1px;
+      background: var(--border);
+    }
+
+    .panel { background: var(--surface); position: relative; overflow: hidden; }
+    .panel-header {
+      background: var(--surface-raised);
+      border-bottom: 1px solid var(--border);
+      padding: 6px var(--gap-md);
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 1.5px;
+      text-transform: uppercase;
+      color: var(--text-secondary);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      height: 28px;
+    }
+    .panel-body { height: calc(100% - 28px); position: relative; }
+
+    #scatter-canvas { width: 100%; height: 100%; display: block; }
+    .scatter-tooltip {
+      position: absolute;
+      background: var(--surface-raised);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      padding: 6px 10px;
+      font-size: 10px;
+      color: var(--text-primary);
+      pointer-events: none;
+      display: none;
+      z-index: 100;
+      white-space: nowrap;
+    }
+    .scatter-tooltip .tt-name { font-weight: 600; color: var(--text-value); }
+    .scatter-tooltip .tt-meta { color: var(--text-secondary); font-size: 9px; margin-top: 2px; }
+
+    .browser-filters {
+      display: flex;
+      gap: var(--gap-xs);
+      padding: var(--gap-sm);
+      border-bottom: 1px solid var(--border);
+      flex-wrap: wrap;
+    }
+    .filter-input {
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      color: var(--text-primary);
+      font-family: inherit;
+      font-size: 10px;
+      padding: 3px 8px;
+      outline: none;
+      transition: border 150ms ease;
+    }
+    .filter-input:focus { border-color: var(--blue-dim); }
+    .filter-input::placeholder { color: var(--text-secondary); opacity: 0.6; }
+    select.filter-input {
+      appearance: none;
+      cursor: pointer;
+      padding-right: 20px;
+      background-image: url("data:image/svg+xml,%3Csvg width='10' height='6' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%238888AA'/%3E%3C/svg%3E");
+      background-repeat: no-repeat;
+      background-position: right 6px center;
+    }
+    .browser-table-wrap { overflow-y: auto; height: calc(100% - 70px); }
+    .browser-table { width: 100%; border-collapse: collapse; font-size: 10px; }
+    .browser-table thead { position: sticky; top: 0; z-index: 10; }
+    .browser-table th {
+      background: var(--surface-raised);
+      color: var(--text-secondary);
+      font-weight: 600;
+      letter-spacing: 1px;
+      text-transform: uppercase;
+      text-align: left;
+      padding: 5px 8px;
+      border-bottom: 1px solid var(--border);
+      cursor: pointer;
+      user-select: none;
+    }
+    .browser-table th:hover { color: var(--text-primary); }
+    .browser-table td { padding: 4px 8px; border-bottom: 1px solid rgba(42,42,54,0.4); color: var(--text-primary); }
+    .browser-table tr:nth-child(even) td { background: rgba(13,13,18,0.3); }
+    .browser-table tr:hover td { background: rgba(0,187,255,0.05); }
+    .browser-table tr.selected td { background: rgba(0,187,255,0.12); }
+    .cat-badge { display: inline-block; padding: 1px 6px; border-radius: 2px; font-size: 9px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+
+    #waveform-canvas { width: 100%; height: calc(100% - 40px); display: block; }
+    .transport {
+      height: 40px;
+      display: flex;
+      align-items: center;
+      gap: var(--gap-sm);
+      padding: 0 var(--gap-md);
+      border-top: 1px solid var(--border);
+      background: var(--surface-raised);
+    }
+    .transport-btn {
+      width: 28px; height: 28px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 3px;
+      color: var(--text-secondary);
+      font-size: 12px;
+      cursor: pointer;
+      display: flex; align-items: center; justify-content: center;
+      transition: all 150ms ease;
+    }
+    .transport-btn:hover { border-color: var(--blue-dim); color: var(--text-primary); }
+    .transport-btn.active { background: rgba(0,187,255,0.12); border-color: var(--blue); color: var(--blue); }
+    .transport-time { font-size: 11px; font-weight: 500; color: var(--text-value); min-width: 80px; }
+    .transport-info { font-size: 9px; color: var(--text-secondary); margin-left: auto; }
+
+    .control-panel { display: flex; flex-direction: column; height: 100%; }
+    .ctrl-section { border-bottom: 1px solid var(--border); padding: var(--gap-sm) var(--gap-md); }
+    .ctrl-section:last-child { border-bottom: none; }
+    .ctrl-section-label { font-size: 9px; font-weight: 600; letter-spacing: 1.5px; text-transform: uppercase; color: var(--text-secondary); margin-bottom: var(--gap-sm); }
+
+    .stems-row { display: flex; gap: var(--gap-lg); justify-content: center; align-items: flex-end; padding-bottom: var(--gap-xs); }
+    .stem-channel { display: flex; flex-direction: column; align-items: center; gap: var(--gap-xs); }
+    .stem-fader-track { width: 4px; height: 70px; background: var(--bg); border-radius: 2px; position: relative; cursor: pointer; }
+    .stem-fader-fill { position: absolute; bottom: 0; width: 100%; border-radius: 2px; transition: height 100ms linear; }
+    .stem-fader-thumb { position: absolute; width: 16px; height: 6px; background: var(--text-primary); border-radius: 1px; left: 50%; transform: translateX(-50%); cursor: grab; }
+    .stem-btns { display: flex; gap: 2px; }
+    .stem-btn {
+      width: 18px; height: 18px; border-radius: 2px; border: 1px solid var(--border);
+      background: var(--bg); color: var(--text-secondary); font-size: 8px; font-weight: 700;
+      font-family: inherit; cursor: pointer; display: flex; align-items: center; justify-content: center;
+      transition: all 150ms ease;
+    }
+    .stem-btn.solo.active { background: rgba(255,215,0,0.25); border-color: var(--gold); color: var(--gold); }
+    .stem-btn.mute.active { background: rgba(255,68,102,0.25); border-color: var(--coral); color: var(--coral); }
+    .stem-label { font-size: 9px; font-weight: 600; letter-spacing: 0.5px; text-transform: uppercase; }
+    .separate-btn { margin-top: var(--gap-sm); width: 100%; }
+
+    .knobs-row { display: flex; gap: var(--gap-lg); align-items: flex-start; flex-wrap: wrap; }
+    .knob-wrap { display: flex; flex-direction: column; align-items: center; gap: var(--gap-xs); }
+    .knob { width: 48px; height: 48px; position: relative; cursor: pointer; }
+    .knob.large { width: 56px; height: 56px; }
+    .knob-svg { width: 100%; height: 100%; }
+    .knob-track { fill: none; stroke: var(--border); stroke-width: 3; stroke-linecap: round; }
+    .knob-arc { fill: none; stroke-width: 3; stroke-linecap: round; transition: stroke-dashoffset 100ms linear; }
+    .knob-pointer { stroke: var(--text-primary); stroke-width: 2; stroke-linecap: round; }
+    .knob-label { font-size: 9px; color: var(--text-secondary); text-transform: lowercase; }
+    .knob-value { font-size: 10px; font-weight: 500; color: var(--text-value); }
+
+    .toggle-row { display: flex; gap: var(--gap-xs); margin-top: var(--gap-xs); }
+    .toggle-btn {
+      font-family: inherit; font-size: 9px; font-weight: 600; letter-spacing: 0.5px;
+      padding: 3px 8px; background: var(--bg); border: 1px solid var(--border); border-radius: 2px;
+      color: var(--text-secondary); cursor: pointer; transition: all 150ms ease;
+    }
+    .toggle-btn.active { background: rgba(0,187,255,0.12); border-color: var(--blue); color: var(--blue); }
+
+    .dirty-indicator {
+      width: 8px; height: 8px; border-radius: 50%;
+      background: #224422; box-shadow: 0 0 4px #22442200; transition: all 300ms ease;
+    }
+    .dirty-indicator.warm { background: #886600; box-shadow: 0 0 6px #886600; }
+    .dirty-indicator.hot { background: #CC4400; box-shadow: 0 0 8px #CC4400; }
+    .dirty-indicator.broken { background: #FF2200; box-shadow: 0 0 12px #FF2200; animation: flicker 200ms infinite; }
+    @keyframes flicker { 0%, 100% { opacity: 1; } 50% { opacity: 0.6; } }
+
+    .peak-meter { width: 100%; max-width: 200px; height: 6px; background: var(--bg); border-radius: 3px; overflow: hidden; position: relative; }
+    .peak-meter-fill {
+      height: 100%; border-radius: 3px;
+      background: linear-gradient(to right, #00FF88, #00FF88 60%, #FFD700 60%, #FFD700 85%, #FF4466 85%);
+      transition: width 80ms linear;
+    }
+
+    .status-bar {
+      height: 24px;
+      background: var(--surface);
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 var(--gap-lg);
+      font-size: 9px;
+      color: var(--text-secondary);
+    }
+    .status-bar .progress-bar { width: 100px; height: 3px; background: var(--bg); border-radius: 2px; overflow: hidden; display: inline-block; vertical-align: middle; margin-right: 6px; }
+    .status-bar .progress-fill { height: 100%; background: var(--blue); border-radius: 2px; transition: width 200ms ease; }
+
+    .axis-selectors { display: flex; align-items: center; gap: 4px; }
+    .axis-label { font-size: 9px; color: var(--text-secondary); font-weight: 400; }
+    .axis-select { font-size: 9px !important; padding: 2px 18px 2px 4px !important; height: 20px; }
+
+    .grid-container {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(120px, 1fr));
+      gap: 8px;
+    }
+    .grid-card {
+      background: var(--surface-raised);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 8px;
+      cursor: pointer;
+      transition: all 150ms ease;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+    .grid-card:hover { border-color: var(--blue-dim); transform: translateY(-1px); }
+    .grid-card.selected { border-color: var(--blue); background: rgba(0,187,255,0.08); }
+    .grid-card-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .grid-card-name { font-size: 10px; font-weight: 600; color: var(--text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .grid-card-meta { font-size: 9px; color: var(--text-secondary); }
+    .grid-card-cat { font-size: 8px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+
+    @keyframes pulse-glow {
+      0%, 100% { filter: drop-shadow(0 0 4px currentColor); }
+      50% { filter: drop-shadow(0 0 10px currentColor); }
+    }
+
+    ::-webkit-scrollbar { width: 6px; }
+    ::-webkit-scrollbar-track { background: var(--bg); }
+    ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: var(--text-secondary); }
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <div class="header-left">
+      <div class="logo">my<span>first</span>plugin</div>
+    </div>
+    <div class="header-center">
+      <span class="scan-path" id="scan-path-display"></span>
+    </div>
+    <div class="header-right">
+      <div class="view-toggle">
+        <button class="btn active" data-view="scatter">Scatter</button>
+        <button class="btn" data-view="list">List</button>
+        <button class="btn" data-view="grid">Grid</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="main">
+    <div class="panel" id="scatter-panel">
+      <div class="panel-header">
+        <span>Sample Map</span>
+        <div class="axis-selectors">
+          <label class="axis-label">X:</label>
+          <select class="filter-input axis-select" id="axis-x" style="width:90px;">
+            <option value="brightness" selected>Brightness</option>
+            <option value="bpm">BPM</option>
+            <option value="duration">Duration</option>
+            <option value="transientDensity">Transients</option>
+          </select>
+          <label class="axis-label">Y:</label>
+          <select class="filter-input axis-select" id="axis-y" style="width:90px;">
+            <option value="transientDensity" selected>Transients</option>
+            <option value="brightness">Brightness</option>
+            <option value="bpm">BPM</option>
+            <option value="duration">Duration</option>
+          </select>
+        </div>
+        <span style="font-size:9px;font-weight:400;">0 samples</span>
+      </div>
+      <div class="panel-body">
+        <canvas id="scatter-canvas"></canvas>
+        <div class="scatter-tooltip" id="scatter-tooltip">
+          <div class="tt-name"></div>
+          <div class="tt-meta"></div>
+        </div>
+        <!-- Grid View (hidden by default) -->
+        <div id="grid-view" style="display:none;overflow-y:auto;height:100%;padding:8px;"></div>
+      </div>
+    </div>
+
+    <div class="panel" id="browser-panel">
+      <div class="panel-header">
+        <span>Browser</span>
+        <span style="font-size:9px;font-weight:400;">0 results</span>
+      </div>
+      <div class="panel-body">
+        <div class="browser-filters">
+          <input class="filter-input" type="text" placeholder="Search..." style="width:120px;">
+          <input class="filter-input" type="number" placeholder="BPM min" style="width:70px;" value="20">
+          <input class="filter-input" type="number" placeholder="BPM max" style="width:70px;" value="300">
+          <select class="filter-input" style="width:70px;">
+            <option>All Keys</option>
+            <option>C</option><option>C#</option><option>D</option><option>Eb</option>
+            <option>E</option><option>F</option><option>F#</option><option>G</option>
+            <option>Ab</option><option>A</option><option>Bb</option><option>B</option>
+          </select>
+          <select class="filter-input" style="width:80px;">
+            <option>All Types</option>
+            <option>Kick</option><option>Snare</option><option>HiHat</option>
+            <option>Bass</option><option>Vocal</option><option>Pad</option>
+            <option>FX</option><option>Loop</option><option>OneShot</option>
+          </select>
+        </div>
+        <div class="browser-table-wrap">
+          <table class="browser-table">
+            <thead><tr><th>Name</th><th>BPM</th><th>Key</th><th>Type</th><th>Dur</th></tr></thead>
+            <tbody id="browser-body"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="waveform-panel">
+      <div class="panel-header">
+        <span>Waveform</span>
+        <span style="font-size:9px;font-weight:400;" id="wf-filename">No sample loaded</span>
+      </div>
+      <div class="panel-body" style="display:flex;flex-direction:column;">
+        <canvas id="waveform-canvas"></canvas>
+        <div class="transport">
+          <button class="transport-btn" id="play-btn" title="Play">&#9654;</button>
+          <button class="transport-btn" id="stop-btn" title="Stop">&#9632;</button>
+          <button class="transport-btn" id="loop-btn" title="Loop">&#8635;</button>
+          <button class="transport-btn" id="rev-btn" title="Reverse">&#8644;</button>
+          <span class="transport-time">0:00.000</span>
+          <span class="transport-info">Select a sample</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel" id="controls-panel">
+      <div class="panel-header"><span>Controls</span></div>
+      <div class="panel-body">
+        <div class="control-panel">
+          <div class="ctrl-section" style="flex:1.3;">
+            <div class="ctrl-section-label">Stems</div>
+            <div class="stems-row">
+              <div class="stem-channel" data-stem="1">
+                <div class="stem-fader-track" data-param="stem_drums">
+                  <div class="stem-fader-fill" style="height:100%;background:var(--cat-kick);opacity:0.5;"></div>
+                  <div class="stem-fader-thumb" style="bottom:calc(100% - 3px);"></div>
+                </div>
+                <div class="stem-btns"><button class="stem-btn solo" data-solo="1">S</button><button class="stem-btn mute" data-mute="1">M</button></div>
+                <span class="stem-label" style="color:var(--cat-kick);">D</span>
+              </div>
+              <div class="stem-channel" data-stem="2">
+                <div class="stem-fader-track" data-param="stem_bass">
+                  <div class="stem-fader-fill" style="height:100%;background:var(--cat-bass);opacity:0.5;"></div>
+                  <div class="stem-fader-thumb" style="bottom:calc(100% - 3px);"></div>
+                </div>
+                <div class="stem-btns"><button class="stem-btn solo" data-solo="2">S</button><button class="stem-btn mute" data-mute="2">M</button></div>
+                <span class="stem-label" style="color:var(--cat-bass);">B</span>
+              </div>
+              <div class="stem-channel" data-stem="3">
+                <div class="stem-fader-track" data-param="stem_vocals">
+                  <div class="stem-fader-fill" style="height:100%;background:var(--cat-vocal);opacity:0.5;"></div>
+                  <div class="stem-fader-thumb" style="bottom:calc(100% - 3px);"></div>
+                </div>
+                <div class="stem-btns"><button class="stem-btn solo" data-solo="3">S</button><button class="stem-btn mute" data-mute="3">M</button></div>
+                <span class="stem-label" style="color:var(--cat-vocal);">V</span>
+              </div>
+              <div class="stem-channel" data-stem="4">
+                <div class="stem-fader-track" data-param="stem_other">
+                  <div class="stem-fader-fill" style="height:100%;background:var(--cat-pad);opacity:0.5;"></div>
+                  <div class="stem-fader-thumb" style="bottom:calc(100% - 3px);"></div>
+                </div>
+                <div class="stem-btns"><button class="stem-btn solo" data-solo="4">S</button><button class="stem-btn mute" data-mute="4">M</button></div>
+                <span class="stem-label" style="color:var(--cat-pad);">O</span>
+              </div>
+            </div>
+            <button class="btn separate-btn" id="separate-btn">&#9881; Separate</button>
+          </div>
+
+          <div class="ctrl-section" style="flex:1;">
+            <div class="ctrl-section-label">Warp</div>
+            <div class="knobs-row">
+              <div class="knob-wrap">
+                <div class="knob" data-param="warp_pitch" data-min="-24" data-max="24" data-value="0">
+                  <svg class="knob-svg" viewBox="0 0 48 48">
+                    <path class="knob-track" d="M 8 38 A 20 20 0 1 1 40 38" />
+                    <path class="knob-arc" d="M 8 38 A 20 20 0 0 1 24 4" stroke="var(--blue)" />
+                    <line class="knob-pointer" x1="24" y1="24" x2="24" y2="8" />
+                  </svg>
+                </div>
+                <span class="knob-label">pitch</span>
+                <span class="knob-value">0 st</span>
+              </div>
+              <div class="knob-wrap">
+                <div class="knob" data-param="warp_stretch" data-min="0.25" data-max="4" data-value="1">
+                  <svg class="knob-svg" viewBox="0 0 48 48">
+                    <path class="knob-track" d="M 8 38 A 20 20 0 1 1 40 38" />
+                    <path class="knob-arc" d="M 8 38 A 20 20 0 0 1 24 4" stroke="var(--blue)" />
+                    <line class="knob-pointer" x1="24" y1="24" x2="24" y2="8" />
+                  </svg>
+                </div>
+                <span class="knob-label">stretch</span>
+                <span class="knob-value">1.00x</span>
+              </div>
+            </div>
+            <div class="toggle-row">
+              <button class="toggle-btn" id="warp-toggle">Warp</button>
+              <button class="toggle-btn active" data-warp-mode="2">Elastique</button>
+              <button class="toggle-btn" data-warp-mode="1">Granular</button>
+              <button class="toggle-btn" data-warp-mode="0">Repitch</button>
+            </div>
+            <div class="toggle-row" style="margin-top:4px;">
+              <button class="toggle-btn" id="slice-transient">Transient</button>
+              <button class="toggle-btn" id="slice-grid">Grid</button>
+              <button class="toggle-btn" id="slice-clear">Clear</button>
+            </div>
+          </div>
+
+          <div class="ctrl-section" style="flex:0.7;">
+            <div class="ctrl-section-label" style="display:flex;align-items:center;gap:8px;">
+              Dirty <div class="dirty-indicator"></div>
+            </div>
+            <div class="knobs-row">
+              <div class="knob-wrap">
+                <div class="knob" data-param="dirty_amount" data-min="0" data-max="1" data-value="0">
+                  <svg class="knob-svg" viewBox="0 0 48 48">
+                    <path class="knob-track" d="M 8 38 A 20 20 0 1 1 40 38" />
+                    <path class="knob-arc" d="M 8 38 A 20 20 0 0 1 8 38" stroke="var(--coral)" />
+                    <line class="knob-pointer" x1="24" y1="24" x2="8" y2="38" />
+                  </svg>
+                </div>
+                <span class="knob-label">amount</span>
+                <span class="knob-value">0%</span>
+              </div>
+              <div class="knob-wrap">
+                <div class="knob" data-param="dirty_bits" data-min="4" data-max="24" data-value="24">
+                  <svg class="knob-svg" viewBox="0 0 48 48">
+                    <path class="knob-track" d="M 8 38 A 20 20 0 1 1 40 38" />
+                    <path class="knob-arc" d="M 8 38 A 20 20 0 1 1 40 38" stroke="var(--coral)" />
+                    <line class="knob-pointer" x1="24" y1="24" x2="40" y2="38" />
+                  </svg>
+                </div>
+                <span class="knob-label">bits</span>
+                <span class="knob-value">24 bit</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="ctrl-section" style="flex:0.6;">
+            <div class="ctrl-section-label">Output</div>
+            <div style="display:flex;align-items:center;gap:var(--gap-lg);">
+              <div class="knobs-row">
+                <div class="knob-wrap">
+                  <div class="knob large" data-param="master_gain" data-min="-60" data-max="12" data-value="0">
+                    <svg class="knob-svg" viewBox="0 0 56 56">
+                      <path class="knob-track" d="M 9 45 A 24 24 0 1 1 47 45" />
+                      <path class="knob-arc" d="M 9 45 A 24 24 0 0 1 28 4" stroke="var(--blue)" />
+                      <line class="knob-pointer" x1="28" y1="28" x2="28" y2="8" />
+                    </svg>
+                  </div>
+                  <span class="knob-label">master</span>
+                  <span class="knob-value">0.0 dB</span>
+                </div>
+                <div class="knob-wrap">
+                  <div class="knob" data-param="preview_gain" data-min="-60" data-max="12" data-value="0">
+                    <svg class="knob-svg" viewBox="0 0 48 48">
+                      <path class="knob-track" d="M 8 38 A 20 20 0 1 1 40 38" />
+                      <path class="knob-arc" d="M 8 38 A 20 20 0 0 1 24 4" stroke="var(--blue)" />
+                      <line class="knob-pointer" x1="24" y1="24" x2="24" y2="8" />
+                    </svg>
+                  </div>
+                  <span class="knob-label">preview</span>
+                  <span class="knob-value">0.0 dB</span>
+                </div>
+              </div>
+              <div style="flex:1;">
+                <div class="peak-meter"><div class="peak-meter-fill" style="width:0%;"></div></div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="status-bar">
+    <div><span class="progress-bar"><span class="progress-fill" style="width:0%;"></span></span> Ready - Click Scan to begin</div>
+    <div>No sample selected</div>
+    <div></div>
+  </div>
+
+</body>
+</html>
