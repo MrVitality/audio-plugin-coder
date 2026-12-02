@@ -1,0 +1,299 @@
+#include "TestHelpers.h"
+#include "Parameters.h"
+#include "ParameterIDs.hpp"
+#include "session/ManiaSession.h"
+
+using namespace mania;
+
+namespace
+{
+    /** Minimal processor that owns the real parameter layout (no editor). */
+    struct TestProcessor : juce::AudioProcessor
+    {
+        juce::UndoManager um;
+        juce::AudioProcessorValueTreeState apvts { *this, &um, "ManiaState", createParameterLayout() };
+
+        TestProcessor() : AudioProcessor (BusesProperties().withOutput ("Out", juce::AudioChannelSet::stereo(), true)) {}
+        const juce::String getName() const override { return "Test"; }
+        void prepareToPlay (double, int) override {}
+        void releaseResources() override {}
+        void processBlock (juce::AudioBuffer<float>&, juce::MidiBuffer&) override {}
+        double getTailLengthSeconds() const override { return 0; }
+        bool acceptsMidi() const override { return false; }
+        bool producesMidi() const override { return false; }
+        juce::AudioProcessorEditor* createEditor() override { return nullptr; }
+        bool hasEditor() const override { return false; }
+        int getNumPrograms() override { return 1; }
+        int getCurrentProgram() override { return 0; }
+        void setCurrentProgram (int) override {}
+        const juce::String getProgramName (int) override { return {}; }
+        void changeProgramName (int, const juce::String&) override {}
+        void getStateInformation (juce::MemoryBlock&) override {}
+        void setStateInformation (const void*, int) override {}
+
+        void setParam (const juce::String& id, float value)
+        {
+            auto* p = apvts.getParameter (id);
+            p->setValueNotifyingHost (p->convertTo0to1 (value));
+        }
+    };
+
+    bool pumpUntil (std::function<bool()> done, int timeoutMs = 20000)
+    {
+        const auto end = juce::Time::getMillisecondCounter() + (juce::uint32) timeoutMs;
+        while (juce::Time::getMillisecondCounter() < end)
+        {
+            juce::MessageManager::getInstance()->runDispatchLoopUntil (20);
+            if (done())
+                return true;
+        }
+        return done();
+    }
+
+    juce::var laneJson (ManiaSession& s, int i) { return s.getLanesJson()[i]; }
+    juce::String loopName (ManiaSession& s, int i)
+    {
+        auto loop = laneJson (s, i)["loop"];
+        return loop.isObject() ? loop["name"].toString() : juce::String();
+    }
+}
+
+class SessionTests : public juce::UnitTest
+{
+public:
+    SessionTests() : juce::UnitTest ("Session", "Mania") {}
+
+    juce::File dir;
+
+    void initialise() override
+    {
+        dir = juce::File::getSpecialLocation (juce::File::tempDirectory).getChildFile ("ManiaSessionTests");
+        dir.deleteRecursively();
+        const double sr = 44100;
+        auto write = [&] (const char* name, double bpm, int bars, float tone = 0.0f)
+        {
+            test::writeWav (dir.getChildFile ("Pack A").getChildFile (name), test::makeClickLoop (sr, bpm, bars, tone), sr);
+        };
+        write ("Kick_126_Loop_01.wav", 126, 2);
+        write ("Kick_124_Loop_02.wav", 124, 1);
+        write ("Bass_126_Am_01.wav", 126, 2, 110);
+        write ("Bass_126_G#m_02.wav", 126, 2, 104);
+        write ("Bass_126_Dm_03.wav", 126, 2, 147);      // out of reach of A minor
+        write ("HiHat_126_01.wav", 126, 1);
+        write ("Clap_126_01.wav", 126, 1);
+        write ("Perc_126_01.wav", 126, 1);
+        write ("Perc_Conga_126_02.wav", 126, 2);
+        write ("Perc_Bongo_126_F#_03.wav", 126, 1, 185);
+        write ("TopLoop_126_01.wav", 126, 2);
+        write ("Lead_Chords_126_Am_01.wav", 126, 4, 220);
+        write ("Vocal_Chant_126_01.wav", 126, 2, 300);
+        write ("Kick_One_Shot.wav", 126, 1);
+    }
+
+    void shutdown() override { dir.deleteRecursively(); }
+
+    void runTest() override
+    {
+        TestProcessor proc;
+        std::array<LanePlayer, numLanes> players;
+        for (auto& p : players) p.prepare (48000, 512);
+        auto session = std::make_unique<ManiaSession> (proc.apvts, proc.um, players);
+        auto& s = *session;
+        s.setHostFormat (124.0, 48000.0);
+
+        auto renderedAll = [&]
+        {
+            if (! s.isRenderingIdle() || s.getLibrary().isScanning()) return false;
+            for (int i = 0; i < numLanes; ++i)
+            {
+                const auto l = laneJson (s, i);
+                if (l["rendering"]) return false;
+                if (l["loop"].isObject() && l["loop"]["peaks"].size() != 512) return false;
+            }
+            return true;
+        };
+
+        //==========================================================================
+        beginTest ("Add pack -> scan -> auto-spin fills all nine lanes");
+        s.addPack (dir.getChildFile ("Pack A"));
+        expect (pumpUntil ([&] { return loopName (s, 0).isNotEmpty() && renderedAll(); }), "lanes filled and rendered");
+        expectEquals ((int) s.getSessionJson()["loops"], 13, "13 loops (one-shot skipped)");
+        for (int i = 0; i < numLanes; ++i)
+            expect (loopName (s, i).isNotEmpty(), "lane " + juce::String (i + 1) + " has a loop");
+        expect (loopName (s, 4) != loopName (s, 5), "PERC 1 and PERC 2 get different loops");
+        expect (loopName (s, 0).startsWith ("Kick"));
+        expect (loopName (s, 8).startsWith ("Vocal"));
+        expect (laneJson (s, 0)["loop"]["peaks"].size() == 512, "peaks for the UI");
+
+        beginTest ("KEY: bass picks an in-reach loop and is retuned into A minor");
+        {
+            auto bass = laneJson (s, 1)["loop"];
+            expect (bass["name"].toString() != "Bass_126_Dm_03.wav", "Dm is out of reach");
+            if (bass["name"].toString() == "Bass_126_G#m_02.wav")
+                expectEquals (bass["retuneText"].toString(), juce::String ("Am"));
+        }
+
+        //==========================================================================
+        beginTest ("Playback: lanes make sound at the host tempo");
+        {
+            juce::AudioBuffer<float> out (2, 512);
+            Transport t { true, 0.0, 124.0 / 60.0 / 48000.0 };
+            LaneControls c;
+            float peak = 0.0f;
+            for (int blk = 0; blk < 200; ++blk)
+            {
+                out.clear();
+                for (auto& p : players) p.process (out, 0, 512, t, c);
+                peak = juce::jmax (peak, out.getMagnitude (0, 512));
+                t.ppq += 512 * t.beatsPerSample;
+            }
+            expect (peak > 0.3f, "audible groove, peak " + juce::String (peak));
+        }
+
+        //==========================================================================
+        beginTest ("LOCK + SPIN + UNDO / REDO");
+        {
+            proc.setParam (ParameterIDs::lane (0, ParameterIDs::laneLock), 1.0f);
+            // The APVTS writes parameter changes into the undo history on its own timer; let that
+            // happen before the spin so undo / redo below only involve the spin.
+            pumpUntil ([] { return false; }, 300);
+            proc.um.clearUndoHistory();
+            juce::StringArray before;
+            for (int i = 0; i < numLanes; ++i) before.add (loopName (s, i));
+
+            s.spinAll();
+            pumpUntil (renderedAll);
+            expectEquals (loopName (s, 0), before[0], "locked lane kept its loop");
+            int changedLanes = 0;
+            for (int i = 1; i < numLanes; ++i)
+                changedLanes += loopName (s, i) != before[i] ? 1 : 0;
+            // Only BASS (2 in-key loops) and PERC 1 / PERC 2 (3 loops) have alternatives in this pack.
+            expect (changedLanes >= 3, "lanes with alternatives changed (" + juce::String (changedLanes) + ")");
+
+            juce::StringArray after;
+            for (int i = 0; i < numLanes; ++i) after.add (loopName (s, i));
+
+            proc.um.undo();
+            pumpUntil (renderedAll);
+            for (int i = 0; i < numLanes; ++i)
+                expectEquals (loopName (s, i), before[i], "undo restores lane " + juce::String (i + 1));
+            proc.um.redo();
+            pumpUntil (renderedAll);
+            for (int i = 0; i < numLanes; ++i)
+                expectEquals (loopName (s, i), after[i], "redo re-applies lane " + juce::String (i + 1));
+            proc.setParam (ParameterIDs::lane (0, ParameterIDs::laneLock), 0.0f);
+        }
+
+        //==========================================================================
+        beginTest ("Crop / nudge / lane type, each undoable");
+        {
+            // Lead lane: 4-bar chords
+            s.setCrop (7, 2, 1);
+            pumpUntil (renderedAll);
+            expectEquals ((int) laneJson (s, 7)["cropStart"], 2);
+            expectEquals ((int) laneJson (s, 7)["cropLen"], 1);
+            s.setNudge (7, 3);
+            pumpUntil (renderedAll);
+            expectEquals ((int) laneJson (s, 7)["nudge"], 3);
+            proc.um.undo();
+            pumpUntil (renderedAll);
+            expectEquals ((int) laneJson (s, 7)["nudge"], 0, "undo nudge");
+
+            s.setLaneType (8, LoopType::Kick);
+            pumpUntil (renderedAll);
+            expectEquals (laneJson (s, 8)["type"].toString(), juce::String ("KICK"));
+            expect (loopName (s, 8).startsWith ("Kick"), "lane 9 now plays a kick loop");
+            proc.um.undo();
+            pumpUntil (renderedAll);
+            expectEquals (laneJson (s, 8)["type"].toString(), juce::String ("VOCAL"));
+        }
+
+        //==========================================================================
+        beginTest ("DRAG export writes a WAV of exactly the cropped length");
+        juce::Array<juce::File> exported;
+        {
+            exported = s.exportLanes ({ 7 }, false);
+            expectEquals (exported.size(), 1);
+            if (exported.size() == 1)
+            {
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (exported[0]));
+                expect (r != nullptr);
+                if (r)
+                {
+                    expectEquals ((int) r->lengthInSamples, (int) std::lround (1 * 4 * 60.0 / 124.0 * 48000.0), "1 cropped bar @124");
+                    expectEquals ((int) r->bitsPerSample, 24);
+                }
+                expect (exported[0].getFileName().startsWith ("LEAD_124_"), exported[0].getFileName());
+                const auto again = s.exportLanes ({ 7 }, false);
+                expect (again.size() == 1 && again[0] == exported[0], "same settings reuse the same file");
+            }
+
+            proc.setParam (ParameterIDs::lane (2, ParameterIDs::laneMute), 1.0f);
+            const auto all = s.exportLanes ({ 0, 1, 2, 3, 4, 5, 6, 7, 8 }, true);
+            expectEquals (all.size(), 8, "DRAG ALL skips the muted lane");
+            proc.setParam (ParameterIDs::lane (2, ParameterIDs::laneMute), 0.0f);
+        }
+
+        //==========================================================================
+        beginTest ("State round trip (Live project save / reopen)");
+        {
+            proc.setParam (ParameterIDs::keyRoot, 2.0f);
+            pumpUntil (renderedAll);
+            auto xml = s.createStateXml();
+            juce::StringArray names;
+            for (int i = 0; i < numLanes; ++i) names.add (loopName (s, i));
+
+            TestProcessor proc2;
+            std::array<LanePlayer, numLanes> players2;
+            for (auto& p : players2) p.prepare (48000, 512);
+            ManiaSession s2 (proc2.apvts, proc2.um, players2);
+            s2.setHostFormat (124.0, 48000.0);
+            s2.restoreStateXml (*xml);
+            expect (pumpUntil ([&] { return loopName (s2, 0).isNotEmpty() && s2.isRenderingIdle() && ! s2.getLibrary().isScanning(); }));
+            for (int i = 0; i < numLanes; ++i)
+                expectEquals (loopName (s2, i), names[i], "lane " + juce::String (i + 1) + " restored");
+            expectEquals ((int) proc2.apvts.getRawParameterValue (ParameterIDs::keyRoot)->load(), 2, "parameters restored");
+            expect (! proc2.um.canUndo(), "fresh undo history after load");
+
+            // Session file
+            const auto f = dir.getChildFile ("test.mania");
+            expect (s.saveSessionFile (f));
+            expect (s2.loadSessionFile (f));
+            expect (! s2.loadSessionFile (dir.getChildFile ("Pack A/Kick_126_Loop_01.wav")), "rejects non-session files");
+        }
+
+        //==========================================================================
+        beginTest ("NEW clears everything, UNDO brings it back");
+        {
+            const auto lead = loopName (s, 7);
+            s.newSession();
+            pumpUntil (renderedAll);
+            expectEquals ((int) s.getSessionJson()["packs"], 0);
+            expect (loopName (s, 7).isEmpty());
+            proc.um.undo();
+            expect (pumpUntil ([&] { return loopName (s, 7).isNotEmpty() && renderedAll(); }));
+            expectEquals (loopName (s, 7), lead);
+        }
+
+        //==========================================================================
+        beginTest ("Missing pack on reopen: no crash, lanes empty");
+        {
+            auto xml = s.createStateXml();
+            auto* sess = xml->getChildByName ("SESSION");
+            for (auto* packs : sess->getChildWithTagNameIterator ("PACKS"))
+                for (auto* pack : packs->getChildIterator())
+                    pack->setAttribute ("path", dir.getChildFile ("Moved Away").getFullPathName());
+            s.restoreStateXml (*xml);
+            pumpUntil ([&] { return ! s.getLibrary().isScanning() && renderedAll(); }, 3000);
+            expectEquals ((int) s.getSessionJson()["loops"], 0);
+            expect (loopName (s, 0).isEmpty());
+        }
+
+        for (auto& f : exported)
+            f.getParentDirectory().deleteRecursively();
+        session.reset();
+    }
+};
+
+static SessionTests sessionTests;

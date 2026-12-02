@@ -1,19 +1,17 @@
 #pragma once
 
 #include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_dsp/juce_dsp.h>
+#include "session/ManiaSession.h"
 #include <atomic>
 
 //==============================================================================
-/** Mania - nine-lane loop groove instrument (Manix Entertainment).
-
-    Phase 4.0 skeleton: all 61 parameters, host-tempo tracking and state.
-    The loop engine (library, render, playback) arrives in Phases 4.2-4.7.
-*/
+/** Mania - nine-lane loop groove instrument (Manix Entertainment). */
 class ManiaAudioProcessor : public juce::AudioProcessor
 {
 public:
     ManiaAudioProcessor();
-    ~ManiaAudioProcessor() override = default;
+    ~ManiaAudioProcessor() override;
 
     //==============================================================================
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
@@ -46,8 +44,10 @@ public:
     //==============================================================================
     static juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout();
 
-    juce::UndoManager undoManager;            // shared by parameter attachments and (later) session edits
+    juce::UndoManager undoManager;            // parameters + session edits
     juce::AudioProcessorValueTreeState apvts;
+    std::array<mania::LanePlayer, mania::numLanes> lanePlayers;
+    std::unique_ptr<mania::ManiaSession> session;
 
     /** Host transport info, written on the audio thread and read by the editor timer. */
     struct HostInfo
@@ -58,6 +58,29 @@ public:
     };
     HostInfo hostInfo;
 
+    /** Master meter peaks since the last call (left, right). */
+    std::pair<float, float> takeMasterPeaks() noexcept { return { masterPeakL.exchange (0.0f), masterPeakR.exchange (0.0f) }; }
+
 private:
+    struct LaneParams
+    {
+        std::atomic<float>* vol = nullptr;
+        std::atomic<float>* pan = nullptr;
+        std::atomic<float>* filter = nullptr;
+        std::atomic<float>* mute = nullptr;
+        std::atomic<float>* solo = nullptr;
+    };
+    std::array<LaneParams, mania::numLanes> laneParams;
+    std::atomic<float>* masterVolParam = nullptr;
+    std::atomic<float>* limiterParam = nullptr;
+    std::atomic<float>* transientsParam = nullptr;
+    std::atomic<float>* trimParam = nullptr;
+
+    juce::dsp::Limiter<float> limiter;
+    juce::SmoothedValue<float> masterGain;
+    double currentSampleRate = 44100.0;
+    double internalPpq = 0.0;              // standalone / no host transport
+    std::atomic<float> masterPeakL { 0.0f }, masterPeakR { 0.0f };
+
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ManiaAudioProcessor)
 };

@@ -11,6 +11,7 @@ elseif(APPLE)
     set(NEEDS_WEB_BROWSER FALSE)
 elseif(UNIX)
     set(MANIA_FORMATS VST3 Standalone)
+    set(MANIA_LINUX TRUE)
     set(NEEDS_WEBVIEW2 FALSE)
     set(NEEDS_WEB_BROWSER TRUE)      # REQUIRED on Linux: links webkit2gtk + GTK
 endif()
@@ -51,6 +52,8 @@ target_sources(Mania
     PRIVATE
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
+        Source/Parameters.cpp
+        Source/session/ManiaSession.cpp
 )
 
 target_include_directories(Mania PRIVATE Source)
@@ -90,6 +93,9 @@ target_compile_definitions(Mania
 if(WIN32)
     target_compile_definitions(Mania PUBLIC JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
 endif()
+if(MANIA_LINUX)
+    target_compile_definitions(Mania PUBLIC JUCE_JACK=1)   # Linux standalone/dev builds
+endif()
 
 # ----------------------------------------------------------------------------
 # Shared engine sources (plugin + tests)
@@ -113,6 +119,9 @@ target_sources(ManiaTests PRIVATE
     Tests/TestMain.cpp
     Tests/NamingTests.cpp
     Tests/EngineTests.cpp
+    Tests/SessionTests.cpp
+    Source/Parameters.cpp
+    Source/session/ManiaSession.cpp
     ${MANIA_CORE_SOURCES}
 )
 target_include_directories(ManiaTests PRIVATE Source Source/third_party/signalsmith)
@@ -126,6 +135,8 @@ target_compile_definitions(ManiaTests PRIVATE
     JUCE_MODAL_LOOPS_PERMITTED=1
 )
 target_link_libraries(ManiaTests PRIVATE
+    juce::juce_audio_processors
+    juce::juce_gui_basics
     juce::juce_core
     juce::juce_events
     juce::juce_audio_basics
@@ -136,3 +147,23 @@ target_link_libraries(ManiaTests PRIVATE
     juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags
 )
+
+# ----------------------------------------------------------------------------
+# Host test: loads the built Mania.vst3 like a DAW (no editor), plays a pack.
+#   ManiaHostTest <path/to/Mania.vst3> <pack folder or zip>
+# ----------------------------------------------------------------------------
+juce_add_console_app(ManiaHostTest PRODUCT_NAME "ManiaHostTest")
+target_sources(ManiaHostTest PRIVATE Tests/HostTest.cpp)
+target_compile_definitions(ManiaHostTest PRIVATE
+    JUCE_PLUGINHOST_VST3=1
+    JUCE_USE_CURL=0
+    JUCE_WEB_BROWSER=0
+    JUCE_MODAL_LOOPS_PERMITTED=1
+)
+target_link_libraries(ManiaHostTest PRIVATE
+    juce::juce_audio_processors
+    juce::juce_gui_basics
+    PUBLIC
+    juce::juce_recommended_config_flags
+)
+add_dependencies(ManiaHostTest Mania_VST3)

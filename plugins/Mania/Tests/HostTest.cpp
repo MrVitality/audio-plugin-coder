@@ -1,0 +1,197 @@
+// ManiaHostTest: loads the built Mania.vst3 like a DAW would (no editor), points it at a sample
+// pack through its saved state, runs audio with a moving transport and checks what comes out.
+//   ManiaHostTest <path to Mania.vst3> <pack folder or zip>
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+
+namespace
+{
+    struct TestPlayHead : juce::AudioPlayHead
+    {
+        double bpm = 126.0, ppq = 0.0;
+        bool playing = true;
+
+        juce::Optional<PositionInfo> getPosition() const override
+        {
+            PositionInfo p;
+            p.setBpm (bpm);
+            p.setPpqPosition (ppq);
+            p.setIsPlaying (playing);
+            p.setTimeSignature (TimeSignature { 4, 4 });
+            return p;
+        }
+    };
+
+    int failures = 0;
+    void check (bool ok, const juce::String& what)
+    {
+        std::printf ("  [%s] %s\n", ok ? " OK " : "FAIL", what.toRawUTF8());
+        if (! ok) ++failures;
+    }
+
+    juce::MemoryBlock makeState (const juce::String& packPath)
+    {
+        juce::XmlElement root ("MANIA");
+        auto* session = root.createNewChildElement ("SESSION");
+        session->setAttribute ("name", "HostTest");
+        session->setAttribute ("seed", "12345");
+        session->createNewChildElement ("PACKS")->createNewChildElement ("PACK")->setAttribute ("path", packPath);
+        auto* lanes = session->createNewChildElement ("LANES");
+        for (auto* t : { "KICK", "BASS", "HATS", "CLAP", "PERC", "PERC", "TOPS", "LEAD", "VOCAL" })
+        {
+            auto* l = lanes->createNewChildElement ("LANE");
+            l->setAttribute ("type", t);
+            l->setAttribute ("loop", "");
+            l->setAttribute ("cropStart", 0);
+            l->setAttribute ("cropLen", 0);
+            l->setAttribute ("nudge", 0);
+        }
+        juce::MemoryBlock pluginState;
+        juce::AudioProcessor::copyXmlToBinary (root, pluginState);
+
+        // JUCE's VST3 host wraps the plugin's own bytes (IComponent state) in a VST3PluginState XML.
+        juce::XmlElement wrapper ("VST3PluginState");
+        wrapper.createNewChildElement ("IComponent")->addTextElement (pluginState.toBase64Encoding());
+        juce::MemoryBlock mb;
+        juce::AudioProcessor::copyXmlToBinary (wrapper, mb);
+        return mb;
+    }
+
+    /** The plugin's own state XML (MANIA) out of the JUCE host's VST3PluginState wrapper. */
+    std::unique_ptr<juce::XmlElement> unwrapState (const juce::MemoryBlock& hostState)
+    {
+        auto wrapper = juce::AudioProcessor::getXmlFromBinary (hostState.getData(), (int) hostState.getSize());
+        if (wrapper == nullptr)
+            return nullptr;
+        auto* comp = wrapper->getChildByName ("IComponent");
+        if (comp == nullptr)
+            return nullptr;
+        juce::MemoryBlock pluginState;
+        if (! pluginState.fromBase64Encoding (comp->getAllSubText()))
+            return nullptr;
+        return juce::AudioProcessor::getXmlFromBinary (pluginState.getData(), (int) pluginState.getSize());
+    }
+
+    void pump (int ms) { juce::MessageManager::getInstance()->runDispatchLoopUntil (ms); }
+}
+
+int main (int argc, char** argv)
+{
+    juce::ScopedJuceInitialiser_GUI init;
+    if (argc < 3)
+    {
+        std::printf ("usage: ManiaHostTest <Mania.vst3> <pack>\n");
+        return 2;
+    }
+
+    const juce::String pluginPath (argv[1]), packPath (argv[2]);
+    const int expectedLanes = argc > 3 ? juce::String (argv[3]).getIntValue() : 9;   // lanes the pack can fill
+    constexpr double sr = 48000.0;
+    constexpr int block = 512;
+
+    juce::VST3PluginFormat vst3;
+    juce::OwnedArray<juce::PluginDescription> types;
+    vst3.findAllTypesForFile (types, pluginPath);
+    check (types.size() == 1, "VST3 found: " + (types.isEmpty() ? juce::String ("none") : types[0]->name + " by " + types[0]->manufacturerName));
+    if (types.isEmpty())
+        return 1;
+    check (types[0]->isInstrument, "registers as an instrument");
+
+    juce::String error;
+    auto plugin = vst3.createInstanceFromDescription (*types[0], sr, block, error);
+    check (plugin != nullptr, "instance created " + error);
+    if (plugin == nullptr)
+        return 1;
+
+    check (plugin->getParameters().size() >= 61, "parameters exposed: " + juce::String (plugin->getParameters().size()));
+
+    TestPlayHead playHead;
+    plugin->setPlayHead (&playHead);
+    plugin->setPlayConfigDetails (0, 2, sr, block);
+    plugin->prepareToPlay (sr, block);
+
+    const auto state = makeState (packPath);
+    plugin->setStateInformation (state.getData(), (int) state.getSize());
+
+    juce::AudioBuffer<float> buffer (2, block);
+    juce::MidiBuffer midi;
+    auto runSeconds = [&] (double seconds, float& peak)
+    {
+        peak = 0.0f;
+        const int blocks = (int) (seconds * sr / block);
+        for (int b = 0; b < blocks; ++b)
+        {
+            buffer.clear();
+            plugin->processBlock (buffer, midi);
+            peak = juce::jmax (peak, buffer.getMagnitude (0, 0, block), buffer.getMagnitude (1, 0, block));
+            if (playHead.playing)
+                playHead.ppq += block * playHead.bpm / 60.0 / sr;
+            if (b % 4 == 0)
+                pump (1);
+        }
+    };
+
+    // Scan + auto-spin + render happen in the background; keep audio and the message loop running.
+    // Audio here runs faster than real time, so give the background threads real (wall-clock) time.
+    float peak = 0.0f;
+    const auto t0 = juce::Time::getMillisecondCounter();
+    while (peak < 0.05f && juce::Time::getMillisecondCounter() - t0 < 30000)
+    {
+        pump (50);
+        runSeconds (0.25, peak);
+    }
+    std::printf ("  (first sound after %.1f s)\n", (juce::Time::getMillisecondCounter() - t0) / 1000.0);
+    check (peak > 0.05f, "pack scanned, spun and audible (peak " + juce::String (peak, 3) + ")");
+
+    runSeconds (3.0, peak);
+    check (peak > 0.1f && peak < 0.98f, "steady groove below the safety limiter ceiling (peak " + juce::String (peak, 3) + ")");
+
+    // Saved state names a loop on every lane
+    {
+        juce::MemoryBlock saved;
+        plugin->getStateInformation (saved);
+        auto xml = unwrapState (saved);
+        check (xml != nullptr && xml->hasTagName ("MANIA"), "plugin state readable (MANIA)");
+        int filled = 0;
+        juce::StringArray names;
+        if (xml != nullptr)
+            if (auto* lanes = xml->getChildByName ("SESSION") != nullptr ? xml->getChildByName ("SESSION")->getChildByName ("LANES") : nullptr)
+                for (auto* l : lanes->getChildIterator())
+                {
+                    const auto id = l->getStringAttribute ("loop");
+                    filled += id.isNotEmpty() ? 1 : 0;
+                    names.add (id.fromLastOccurrenceOf ("/", false, false).fromLastOccurrenceOf ("::", false, false));
+                }
+        check (filled == expectedLanes, "state has a loop on " + juce::String (expectedLanes) + " lanes (" + juce::String (filled) + ")");
+        std::printf ("    lanes: %s\n", names.joinIntoString (", ").toRawUTF8());
+    }
+
+    // Tempo change: keeps playing, re-renders in the background (debounced 250 ms)
+    playHead.bpm = 100.0;
+    runSeconds (0.5, peak);
+    pump (1500);
+    runSeconds (3.0, peak);
+    check (peak > 0.1f, "tempo change 126 -> 100: still playing (peak " + juce::String (peak, 3) + ")");
+
+    // Master volume parameter works
+    for (auto* p : plugin->getParameters())
+        if (p->getName (32).startsWithIgnoreCase ("Master"))
+            p->setValueNotifyingHost (0.0f);   // -60 dB = silent
+    runSeconds (0.2, peak);                     // let the 20 ms gain ramp finish
+    runSeconds (1.0, peak);
+    check (peak < 0.01f, "Master at -inf silences the output (peak " + juce::String (peak, 4) + ")");
+    for (auto* p : plugin->getParameters())
+        if (p->getName (32).startsWithIgnoreCase ("Master"))
+            p->setValueNotifyingHost (p->getDefaultValue());
+
+    // Transport stop -> silence (after a 10 ms fade)
+    playHead.playing = false;
+    runSeconds (0.1, peak);
+    runSeconds (1.0, peak);
+    check (peak < 1e-5f, "silent when the transport stops (peak " + juce::String (peak, 6) + ")");
+
+    plugin->releaseResources();
+    plugin.reset();
+    std::printf ("\n%s: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);
+    return failures == 0 ? 0 : 1;
+}

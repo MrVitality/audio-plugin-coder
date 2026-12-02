@@ -107,27 +107,159 @@ juce::WebBrowserComponent::Options ManiaAudioProcessorEditor::buildOptions()
     using Args = const juce::Array<juce::var>&;
     using Done = juce::WebBrowserComponent::NativeFunctionCompletion;
 
+    // Lanes arrive 1-based from the UI.
+    auto laneArg = [] (Args args, int index = 0) { return args.size() > index ? (int) args[index] - 1 : -1; };
+    auto laneList = [] (Args args)
+    {
+        juce::Array<int> lanes;
+        if (args.size() > 0 && args[0].isArray())
+            for (auto& v : *args[0].getArray())
+                lanes.add ((int) v - 1);
+        return lanes;
+    };
+
     options = options
-        .withNativeFunction ("undo", [this] (Args, Done done)
-        {
-            done (processor.undoManager.undo());
-        })
-        .withNativeFunction ("redo", [this] (Args, Done done)
-        {
-            done (processor.undoManager.redo());
-        })
+        .withNativeFunction ("undo", [this] (Args, Done done) { done (processor.undoManager.undo()); })
+        .withNativeFunction ("redo", [this] (Args, Done done) { done (processor.undoManager.redo()); })
         .withNativeFunction ("getBuildInfo", [] (Args, Done done)
         {
             auto* o = new juce::DynamicObject();
             o->setProperty ("version", JucePlugin_VersionString);
             o->setProperty ("build", __DATE__);
             done (juce::var (o));
+        })
+        .withNativeFunction ("spin", [this] (Args, Done done)
+        {
+            processor.session->spinAll();
+            done (true);
+        })
+        .withNativeFunction ("respin", [this, laneArg] (Args args, Done done)
+        {
+            processor.session->respin (laneArg (args));
+            done (true);
+        })
+        .withNativeFunction ("setLaneType", [this, laneArg] (Args args, Done done)
+        {
+            processor.session->setLaneType (laneArg (args), mania::loopTypeFromString (args[1].toString()));
+            done (true);
+        })
+        .withNativeFunction ("setCrop", [this, laneArg] (Args args, Done done)
+        {
+            processor.session->setCrop (laneArg (args), (int) args[1], (int) args[2]);
+            done (true);
+        })
+        .withNativeFunction ("setNudge", [this, laneArg] (Args args, Done done)
+        {
+            processor.session->setNudge (laneArg (args), (int) args[1]);
+            done (true);
+        })
+        .withNativeFunction ("revealInExplorer", [this, laneArg] (Args args, Done done)
+        {
+            const auto f = processor.session->getLoopFile (laneArg (args));
+            if (f.exists())
+                f.revealToUser();
+            done (f.exists());
+        })
+        .withNativeFunction ("revealExports", [this] (Args, Done done)
+        {
+            const auto folder = processor.session->getExportFolder();
+            folder.createDirectory();
+            folder.revealToUser();
+            done (true);
+        })
+        .withNativeFunction ("addPack", [this] (Args args, Done done)
+        {
+            const bool zip = args.size() > 0 && args[0].toString() == "zip";
+            chooser = std::make_unique<juce::FileChooser> (
+                zip ? "Add a zipped sample pack" : "Add a sample pack folder",
+                juce::File::getSpecialLocation (juce::File::userMusicDirectory), zip ? "*.zip" : juce::String());
+            const int chooserFlags = juce::FileBrowserComponent::openMode
+                            | (zip ? juce::FileBrowserComponent::canSelectFiles : juce::FileBrowserComponent::canSelectDirectories);
+            chooser->launchAsync (chooserFlags, [this] (const juce::FileChooser& fc)
+            {
+                for (auto& f : fc.getResults())
+                    processor.session->addPack (f);
+            });
+            done (true);
+        })
+        .withNativeFunction ("newSession", [this] (Args, Done done)
+        {
+            processor.session->newSession();
+            showToast ("New session. Packs and lanes cleared (Undo brings them back).");
+            done (true);
+        })
+        .withNativeFunction ("saveSession", [this] (Args, Done done)
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Save Mania session",
+                juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Mania"), "*.mania");
+            chooser->launchAsync (juce::FileBrowserComponent::saveMode | juce::FileBrowserComponent::canSelectFiles
+                                      | juce::FileBrowserComponent::warnAboutOverwriting,
+                                  [this] (const juce::FileChooser& fc)
+            {
+                auto f = fc.getResult();
+                if (f == juce::File())
+                    return;
+                f = f.withFileExtension ("mania");
+                f.getParentDirectory().createDirectory();
+                showToast (processor.session->saveSessionFile (f) ? "Saved <b>" + f.getFileName() + "</b>"
+                                                                  : "Couldn't save " + f.getFileName());
+            });
+            done (true);
+        })
+        .withNativeFunction ("openSession", [this] (Args, Done done)
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Open Mania session",
+                juce::File::getSpecialLocation (juce::File::userMusicDirectory).getChildFile ("Mania"), "*.mania");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [this] (const juce::FileChooser& fc)
+            {
+                const auto f = fc.getResult();
+                if (f == juce::File())
+                    return;
+                showToast (processor.session->loadSessionFile (f) ? "Opened <b>" + f.getFileName() + "</b>"
+                                                                  : "Not a Mania session: " + f.getFileName());
+            });
+            done (true);
+        })
+        .withNativeFunction ("prepareDrag", [this, laneList] (Args args, Done done)
+        {
+            // Render ahead of time (on hover) so the drag can start the moment the button goes down.
+            const auto lanes = laneList (args);
+            processor.session->exportLanes (lanes, lanes.size() > 1);
+            done (true);
+        })
+        .withNativeFunction ("startDrag", [this, laneList] (Args args, Done done)
+        {
+            const auto lanes = laneList (args);
+            const auto files = processor.session->exportLanes (lanes, lanes.size() > 1);
+            done (files.size());
+            if (files.isEmpty())
+            {
+                showToast ("Nothing to drag yet. Spin first.");
+                return;
+            }
+
+            juce::StringArray paths;
+            for (auto& f : files)
+                paths.add (f.getFullPathName());
+
+            showToast (files.size() == 1
+                ? "<b>" + files[0].getFileName() + "</b> saved to Music\\Mania\\Exports. Drop it on a Live track."
+                : "<b>" + juce::String (files.size()) + " loops</b> saved to Music\\Mania\\Exports. Drop them on Live tracks.");
+            juce::DragAndDropContainer::performExternalDragDropOfFiles (paths, false, this);
         });
 
     return options;
 }
 
 //==============================================================================
+void ManiaAudioProcessorEditor::showToast (const juce::String& html)
+{
+    auto* o = new juce::DynamicObject();
+    o->setProperty ("html", html);
+    webView->emitEventIfBrowserIsVisible ("toast", juce::var (o));
+}
+
 void ManiaAudioProcessorEditor::timerCallback()
 {
     auto& h = processor.hostInfo;
@@ -138,6 +270,35 @@ void ManiaAudioProcessorEditor::timerCallback()
     o->setProperty ("canUndo", processor.undoManager.canUndo());
     o->setProperty ("canRedo", processor.undoManager.canRedo());
     webView->emitEventIfBrowserIsVisible ("hostInfo", juce::var (o));
+
+    // Meters + playheads
+    juce::Array<juce::var> lanes;
+    for (auto& p : processor.lanePlayers)
+    {
+        auto* l = new juce::DynamicObject();
+        l->setProperty ("level", p.takeMeterPeak());
+        const float ph = p.getPlayhead();
+        l->setProperty ("play", ph >= 0.0f ? juce::var (ph) : juce::var());
+        lanes.add (juce::var (l));
+    }
+    const auto [ml, mr] = processor.takeMasterPeaks();
+    auto* m = new juce::DynamicObject();
+    m->setProperty ("lanes", lanes);
+    m->setProperty ("master", juce::Array<juce::var> { ml, mr });
+    webView->emitEventIfBrowserIsVisible ("meters", juce::var (m));
+
+    // Lanes / session only when something changed
+    const int v = processor.session->getVersion();
+    if (v != lastVersion)
+    {
+        lastVersion = v;
+        webView->emitEventIfBrowserIsVisible ("session", processor.session->getSessionJson());
+        webView->emitEventIfBrowserIsVisible ("lanes", processor.session->getLanesJson());
+    }
+
+    const auto toast = processor.session->takeToast();
+    if (toast.isNotEmpty())
+        showToast (toast);
 }
 
 void ManiaAudioProcessorEditor::paint (juce::Graphics& g)

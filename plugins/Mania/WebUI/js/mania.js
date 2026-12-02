@@ -326,6 +326,11 @@ class Lane {
     }
   }
   fakeRender() { const r = el("div", "rendering"); this.wrap.appendChild(r); setTimeout(() => r.remove(), 280 + rng() * 300); }
+  setRendering(on) {
+    let r = $(".rendering", this.wrap);
+    if (on && !r) this.wrap.appendChild(el("div", "rendering"));
+    if (!on && r) r.remove();
+  }
 
   /* ---- view ---- */
   flash() { this.wrap.classList.add("flash"); setTimeout(() => this.wrap.classList.remove("flash"), 180); }
@@ -345,7 +350,9 @@ class Lane {
       if (k) b.appendChild(el("span", "badge", rt ? `${k} <span class="to">\u2192 ${rt}</span>` : k));
     }
     let empty = $(".empty", this.wrap);
-    const msg = !session.loops ? "Add a pack to start" : !l ? `No loop in your packs is named for ${this.type}. Click the name to choose another type.` : "";
+    const msg = this.missing ? "This lane's loop is missing (pack moved or renamed). Add the pack again or spin."
+      : !session.loops ? (session.scanning ? "Scanning your pack..." : "Add a pack to start")
+      : !l ? `No loop in your packs is named for ${this.type}. Click the name to choose another type.` : "";
     if (msg) { if (!empty) { empty = el("div", "empty"); this.wrap.appendChild(empty); } empty.textContent = msg; } else if (empty) empty.remove();
     this.dragEl.toggleAttribute("disabled", !l);
     this._pk = null; this.draw();
@@ -354,7 +361,8 @@ class Lane {
     showMenu($(".ltype", this.row), [{ head: `Lane ${this.n} plays` },
       ...TYPES.map(t => ({ label: t, sel: t === this.type, hint: IS_PLUGIN ? null : (pool.filter(p => p.type === t).length || "none"),
         act: () => { if (t !== this.type) actions.setLaneType(this, t); } })),
-      "-", { label: "Show in Explorer", act: () => actions.reveal(this) }]);
+      "-", { label: "Show in Explorer", act: () => actions.reveal(this) },
+      { label: "Open exports folder", act: () => actions.revealExports() }]);
   }
   sizeCanvas() {
     const r = this.wrap.getBoundingClientRect(), dpr = devicePixelRatio || 1;
@@ -375,7 +383,7 @@ class Lane {
   }
   peaks(cols) {
     const l = this.loop, steps = l.bars * 16, nudge = this.nudge;
-    const key = [l.id || l.name, cols, nudge, this.gated ? P.transients.v + ":" + P.trim.v : 0, l.peaks ? l.peaks.length : 0].join("|");
+    const key = [l.id || l.name, l.rev || "", cols, nudge, this.gated ? P.transients.v + ":" + P.trim.v : 0, l.peaks ? l.peaks.length : 0].join("|");
     if (this._pk === key) return this._peaks;
     this._pk = key; const out = new Float32Array(cols);
     if (l.peaks && l.peaks.length) { // plugin: peaks from the rendered buffer (already gated/nudged in C++)
@@ -499,7 +507,10 @@ const actions = IS_PLUGIN ? {
   commitCrop: l => native("setCrop", l.n, l.cropStart, l.cropLen),
   commitNudge: l => native("setNudge", l.n, l.nudge),
   reveal: l => native("revealInExplorer", l.n),
-  addPack: () => native("addPack"),
+  addPack: () => showMenu($("#btn_add_pack"), [{ head: "Add a sample pack" },
+    { label: "Folder...", hint: "any folder of loops", act: () => native("addPack", "folder") },
+    { label: ".zip file...", hint: "zipped pack", act: () => native("addPack", "zip") }]),
+  revealExports: () => native("revealExports"),
   newSession: () => native("newSession"),
   openSession: () => native("openSession"),
   saveSession: () => native("saveSession"),
@@ -511,6 +522,7 @@ const actions = IS_PLUGIN ? {
   setLaneType(l, t) { remember(); l.type = t; l.previewSpin(true); refreshAll(); },
   commitCrop() {}, commitNudge() {},
   reveal(l) { toast(l.loop ? `Would open <b>${l.loop.path}</b> in Explorer` : "No loop on this lane"); },
+  revealExports() { toast("Would open <b>Music\\Mania\\Exports</b>"); },
   addPack() {
     const had = pool.length; remember(); if (!had) buildPool();
     $("#status_text").textContent = "Scanning Late Night Tech.zip \u2026 214 / 600";
@@ -564,9 +576,10 @@ function applyLaneState(arr) {
   (arr || []).forEach((s, i) => {
     const l = lanes[i]; if (!l) return;
     const changed = !l.loop !== !s.loop || (s.loop && l.loop && (s.loop.name !== l.loop.name || s.loop.retuneText !== l.loop.retuneText));
-    l.type = s.type || l.type; l.loop = s.loop || null;
+    l.type = s.type || l.type; l.loop = s.loop || null; l.missing = !!s.missing;
     l.cropStart = s.cropStart | 0; l.cropLen = s.cropLen || (s.loop ? s.loop.bars : 0); l.nudge = s.nudge | 0;
     l.refresh(); if (changed && l.loop) l.flash();
+    l.setRendering(!!s.rendering);
   });
   if (openDrawer) fillDrawer(openDrawer);
   refreshAll();
@@ -577,7 +590,10 @@ onBackend("hostInfo", d => {
   if (u !== session.canUndo || r !== session.canRedo) { session.canUndo = u; session.canRedo = r; refreshUndo(); }
   $("#host_bpm").textContent = session.bpm.toFixed(2);
 });
-onBackend("session", d => { session.packs = d.packs | 0; session.loops = d.loops | 0; session.status = d.status || ""; lanes.forEach(l => l.refresh()); refreshAll(); });
+onBackend("session", d => {
+  session.packs = d.packs | 0; session.loops = d.loops | 0; session.status = d.status || ""; session.scanning = !!d.scanning;
+  lanes.forEach(l => l.refresh()); refreshAll();
+});
 onBackend("lanes", applyLaneState);
 onBackend("meters", d => { session.meters = d; });
 onBackend("toast", d => toast(d.html || ""));
@@ -596,7 +612,7 @@ $("#key_root").addEventListener("click", e => { e.stopPropagation();
 $("#btn_spin").addEventListener("click", () => { pulseSpin(); actions.spinAll(); });
 $("#btn_undo").addEventListener("click", undo); $("#btn_redo").addEventListener("click", redo);
 $("#btn_new").addEventListener("click", () => actions.newSession());
-$("#btn_add_pack").addEventListener("click", () => actions.addPack());
+$("#btn_add_pack").addEventListener("click", e => { e.stopPropagation(); actions.addPack(); });
 $("#btn_save").addEventListener("click", () => actions.saveSession());
 $("#btn_open").addEventListener("click", () => actions.openSession());
 setupDrag($("#btn_drag_all"), () => lanes);

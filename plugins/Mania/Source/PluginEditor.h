@@ -25,10 +25,13 @@ public:
 
 private:
     void timerCallback() override;
+    void showToast (const juce::String& html);
     juce::WebBrowserComponent::Options buildOptions();
     std::optional<juce::WebBrowserComponent::Resource> getResource (const juce::String& url);
 
     ManiaAudioProcessor& processor;
+    std::unique_ptr<juce::FileChooser> chooser;
+    int lastVersion = -1;
 
     // 1. PARAMETER RELAYS FIRST (destroyed last)
     std::vector<std::unique_ptr<juce::WebSliderRelay>>       sliderRelays;

@@ -1,90 +1,56 @@
 #include "PluginProcessor.h"
 #include "PluginEditor.h"
 #include "ParameterIDs.hpp"
-
-namespace
-{
-    using APF = juce::AudioParameterFloat;
-    using APB = juce::AudioParameterBool;
-    using APC = juce::AudioParameterChoice;
-
-    juce::String dbToText (float v, int)
-    {
-        if (v <= -59.95f) return "-inf dB";
-        return juce::String (v, 1) + " dB";
-    }
-
-    juce::String filterToText (float v, int)
-    {
-        if (std::abs (v) < 0.03f) return "Off";
-        return v < 0.0f ? "LP " + juce::String (juce::roundToInt (200.0 * std::pow (100.0, 1.0 + v))) + " Hz"
-                        : "HP " + juce::String (juce::roundToInt (20.0 * std::pow (200.0, (double) v))) + " Hz";
-    }
-
-    juce::String panToText (float v, int)
-    {
-        if (std::abs (v) < 0.02f) return "C";
-        return (v < 0.0f ? "L" : "R") + juce::String (juce::roundToInt (std::abs (v) * 100.0f));
-    }
-
-    juce::AudioParameterFloatAttributes withText (juce::String (*fn) (float, int), const juce::String& label = {})
-    {
-        return juce::AudioParameterFloatAttributes().withStringFromValueFunction (fn).withLabel (label);
-    }
-}
+#include "Parameters.h"
 
 //==============================================================================
 ManiaAudioProcessor::ManiaAudioProcessor()
     : AudioProcessor (BusesProperties().withOutput ("Output", juce::AudioChannelSet::stereo(), true)),
       apvts (*this, &undoManager, "ManiaState", createParameterLayout())
 {
+    namespace ID = ParameterIDs;
+    for (int i = 0; i < mania::numLanes; ++i)
+    {
+        auto& lp = laneParams[(size_t) i];
+        lp.vol    = apvts.getRawParameterValue (ID::lane (i, ID::laneVol));
+        lp.pan    = apvts.getRawParameterValue (ID::lane (i, ID::lanePan));
+        lp.filter = apvts.getRawParameterValue (ID::lane (i, ID::laneFilter));
+        lp.mute   = apvts.getRawParameterValue (ID::lane (i, ID::laneMute));
+        lp.solo   = apvts.getRawParameterValue (ID::lane (i, ID::laneSolo));
+    }
+    masterVolParam  = apvts.getRawParameterValue (ID::masterVol);
+    limiterParam    = apvts.getRawParameterValue (ID::limiterOn);
+    transientsParam = apvts.getRawParameterValue (ID::transients);
+    trimParam       = apvts.getRawParameterValue (ID::trim);
+
+    session = std::make_unique<mania::ManiaSession> (apvts, undoManager, lanePlayers);
+}
+
+ManiaAudioProcessor::~ManiaAudioProcessor()
+{
+    session.reset();   // stops render jobs before the players go away
 }
 
 juce::AudioProcessorValueTreeState::ParameterLayout ManiaAudioProcessor::createParameterLayout()
 {
-    namespace ID = ParameterIDs;
-    juce::AudioProcessorValueTreeState::ParameterLayout layout;
-    const auto pid = [] (const juce::String& id) { return juce::ParameterID { id, 1 }; };
-
-    // ---- Global ------------------------------------------------------------
-    layout.add (std::make_unique<APF> (pid (ID::masterVol), "Master",
-                                       juce::NormalisableRange<float> (-60.0f, 6.0f, 0.1f), 0.0f, withText (dbToText)));
-    layout.add (std::make_unique<APB> (pid (ID::keyOn), "Key", true));
-    layout.add (std::make_unique<APC> (pid (ID::keyRoot), "Root", ID::noteNames(), 9));           // A
-    layout.add (std::make_unique<APC> (pid (ID::keyScale), "Scale", juce::StringArray { "Minor", "Major" }, 0));
-    layout.add (std::make_unique<APC> (pid (ID::transients), "Transients", juce::StringArray { "OFF", "S", "M", "L" }, 0));
-    layout.add (std::make_unique<APF> (pid (ID::trim), "Trim",
-                                       juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 50.0f,
-                                       juce::AudioParameterFloatAttributes().withLabel ("%")));
-    layout.add (std::make_unique<APB> (pid (ID::limiterOn), "Safety Limiter", true));
-
-    // ---- Per lane ----------------------------------------------------------
-    static const char* laneNames[ID::numLanes] = { "Kick", "Bass", "Hats", "Clap", "Perc 1", "Perc 2", "Tops", "Lead", "Vocal" };
-
-    for (int i = 0; i < ID::numLanes; ++i)
-    {
-        auto group = std::make_unique<juce::AudioProcessorParameterGroup> ("lane" + juce::String (i + 1),
-                                                                            "Lane " + juce::String (i + 1) + " " + laneNames[i], "|");
-        const auto name = [i] (const char* what) { return "L" + juce::String (i + 1) + " " + what; };
-
-        group->addChild (std::make_unique<APF> (pid (ID::lane (i, ID::laneVol)), name ("Volume"),
-                                                juce::NormalisableRange<float> (-60.0f, 6.0f, 0.1f), 0.0f, withText (dbToText)));
-        group->addChild (std::make_unique<APF> (pid (ID::lane (i, ID::lanePan)), name ("Pan"),
-                                                juce::NormalisableRange<float> (-1.0f, 1.0f, 0.01f), 0.0f, withText (panToText)));
-        group->addChild (std::make_unique<APF> (pid (ID::lane (i, ID::laneFilter)), name ("Filter"),
-                                                juce::NormalisableRange<float> (-1.0f, 1.0f, 0.001f), 0.0f, withText (filterToText)));
-        group->addChild (std::make_unique<APB> (pid (ID::lane (i, ID::laneMute)), name ("Mute"), false));
-        group->addChild (std::make_unique<APB> (pid (ID::lane (i, ID::laneSolo)), name ("Solo"), false));
-        group->addChild (std::make_unique<APB> (pid (ID::lane (i, ID::laneLock)), name ("Lock"), false));
-        layout.add (std::move (group));
-    }
-
-    return layout;
+    return mania::createParameterLayout();
 }
 
 //==============================================================================
-void ManiaAudioProcessor::prepareToPlay (double, int)
+void ManiaAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
+    currentSampleRate = sampleRate;
+    for (auto& p : lanePlayers)
+        p.prepare (sampleRate, samplesPerBlock);
+
+    limiter.prepare ({ sampleRate, (juce::uint32) juce::jmax (1, samplesPerBlock), 2 });
+    limiter.setThreshold (-0.3f);
+    limiter.setRelease (50.0f);
+    limiter.reset();
+
+    masterGain.reset (sampleRate, 0.02);
+    masterGain.setCurrentAndTargetValue (0.5f * juce::Decibels::decibelsToGain (masterVolParam->load(), -59.9f));
+    session->setHostFormat (hostInfo.bpm.load(), sampleRate);
 }
 
 bool ManiaAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) const
@@ -96,19 +62,80 @@ void ManiaAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 {
     juce::ScopedNoDenormals noDenormals;
     midi.clear();
+    buffer.clear();
+
+    const int numSamples = buffer.getNumSamples();
+    if (numSamples == 0)
+        return;
+
+    // ---- Transport: follow the host; without one (standalone) run our own clock -------------
+    double bpm = hostInfo.bpm.load (std::memory_order_relaxed);
+    bool playing = true;
+    double ppq = internalPpq;
+    bool hostTransport = false;
 
     if (auto* ph = getPlayHead())
     {
         if (const auto pos = ph->getPosition())
         {
-            if (const auto bpm = pos->getBpm())          hostInfo.bpm.store (*bpm, std::memory_order_relaxed);
-            if (const auto ppq = pos->getPpqPosition())  hostInfo.ppq.store (*ppq, std::memory_order_relaxed);
-            hostInfo.playing.store (pos->getIsPlaying(), std::memory_order_relaxed);
+            if (const auto b = pos->getBpm(); b && *b > 0.0)
+                bpm = *b;
+            if (const auto p = pos->getPpqPosition())
+            {
+                ppq = *p;
+                playing = pos->getIsPlaying();
+                hostTransport = true;
+            }
         }
     }
 
-    // Phase 4.0 skeleton: the loop engine is not wired yet, so Mania outputs silence.
-    buffer.clear();
+    const double beatsPerSample = bpm / 60.0 / currentSampleRate;
+    if (! hostTransport)
+        internalPpq += numSamples * beatsPerSample;
+
+    hostInfo.bpm.store (bpm, std::memory_order_relaxed);
+    hostInfo.ppq.store (ppq, std::memory_order_relaxed);
+    hostInfo.playing.store (playing, std::memory_order_relaxed);
+    session->setHostFormat (bpm, currentSampleRate);
+
+    // ---- Lanes --------------------------------------------------------------------------------
+    mania::Transport transport { playing, ppq, beatsPerSample };
+
+    bool anySolo = false;
+    for (auto& lp : laneParams)
+        anySolo = anySolo || lp.solo->load() > 0.5f;
+
+    const int transients = juce::roundToInt (transientsParam->load());
+    const float trim = trimParam->load();
+
+    for (int i = 0; i < mania::numLanes; ++i)
+    {
+        const auto& lp = laneParams[(size_t) i];
+        mania::LaneControls c;
+        c.gainDb = lp.vol->load();
+        c.pan = lp.pan->load();
+        c.filter = lp.filter->load();
+        c.audible = lp.mute->load() < 0.5f && (! anySolo || lp.solo->load() > 0.5f);
+        c.transients = transients;
+        c.trim = trim;
+        lanePlayers[(size_t) i].process (buffer, 0, numSamples, transport, c);
+    }
+
+    // ---- Master + safety limiter ---------------------------------------------------------------
+    // Nine full-scale loops summed would sit on the limiter, so the mix bus gets 6 dB of headroom.
+    constexpr float mixHeadroom = 0.5f;
+    masterGain.setTargetValue (mixHeadroom * juce::Decibels::decibelsToGain (masterVolParam->load(), -59.9f));
+    masterGain.applyGain (buffer, numSamples);
+
+    if (limiterParam->load() > 0.5f)
+    {
+        juce::dsp::AudioBlock<float> block (buffer);
+        limiter.process (juce::dsp::ProcessContextReplacing<float> (block));
+    }
+
+    const float pl = buffer.getMagnitude (0, 0, numSamples), pr = buffer.getMagnitude (1, 0, numSamples);
+    if (pl > masterPeakL.load()) masterPeakL.store (pl);
+    if (pr > masterPeakR.load()) masterPeakR.store (pr);
 }
 
 //==============================================================================
@@ -119,16 +146,21 @@ juce::AudioProcessorEditor* ManiaAudioProcessor::createEditor()
 
 void ManiaAudioProcessor::getStateInformation (juce::MemoryBlock& destData)
 {
-    // Session state (packs, lanes, crop/nudge) joins this tree in Phase 4.6.
-    if (auto xml = apvts.copyState().createXml())
+    // Parameters + session (packs, lanes, crop/nudge, seed). Must run on the message thread.
+    if (auto xml = session->createStateXml())
         copyXmlToBinary (*xml, destData);
 }
 
 void ManiaAudioProcessor::setStateInformation (const void* data, int sizeInBytes)
 {
-    if (auto xml = getXmlFromBinary (data, sizeInBytes))
-        if (xml->hasTagName (apvts.state.getType()))
-            apvts.replaceState (juce::ValueTree::fromXml (*xml));
+    std::shared_ptr<juce::XmlElement> xml (getXmlFromBinary (data, sizeInBytes).release());
+    if (xml == nullptr)
+        return;
+
+    if (juce::MessageManager::existsAndIsCurrentThread())
+        session->restoreStateXml (*xml);
+    else
+        juce::MessageManager::callAsync ([this, xml] { session->restoreStateXml (*xml); });
 }
 
 //==============================================================================
