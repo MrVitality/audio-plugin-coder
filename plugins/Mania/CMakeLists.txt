@@ -34,6 +34,7 @@ juce_add_plugin(Mania
     PLUGIN_CODE Mnia
     FORMATS ${MANIA_FORMATS}
     PRODUCT_NAME "Mania"
+    BUNDLE_ID com.manixentertainment.mania
     VERSION 0.1.0
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT FALSE
@@ -89,3 +90,49 @@ target_compile_definitions(Mania
 if(WIN32)
     target_compile_definitions(Mania PUBLIC JUCE_USE_WIN_WEBVIEW2_WITH_STATIC_LINKING=1)
 endif()
+
+# ----------------------------------------------------------------------------
+# Shared engine sources (plugin + tests)
+# ----------------------------------------------------------------------------
+set(MANIA_CORE_SOURCES
+    Source/library/LoopNaming.cpp
+    Source/library/LoopInfo.cpp
+    Source/library/LoopLibrary.cpp
+    Source/engine/LoopRenderer.cpp
+    Source/engine/LanePlayer.cpp
+)
+target_sources(Mania PRIVATE ${MANIA_CORE_SOURCES})
+target_include_directories(Mania PRIVATE Source/third_party/signalsmith)
+
+# ----------------------------------------------------------------------------
+# Unit tests: ManiaTests console app (not built by build-and-install.ps1)
+#   cmake --build build --target ManiaTests && ./ManiaTests
+# ----------------------------------------------------------------------------
+juce_add_console_app(ManiaTests PRODUCT_NAME "ManiaTests")
+target_sources(ManiaTests PRIVATE
+    Tests/TestMain.cpp
+    Tests/NamingTests.cpp
+    Tests/EngineTests.cpp
+    ${MANIA_CORE_SOURCES}
+)
+target_include_directories(ManiaTests PRIVATE Source Source/third_party/signalsmith)
+target_compile_definitions(ManiaTests PRIVATE
+    JUCE_UNIT_TESTS=1
+    JUCE_USE_CURL=0
+    JUCE_WEB_BROWSER=0
+    JUCE_USE_MP3AUDIOFORMAT=1
+    JUCE_USE_FLAC=1
+    JUCE_USE_OGGVORBIS=1
+    JUCE_MODAL_LOOPS_PERMITTED=1
+)
+target_link_libraries(ManiaTests PRIVATE
+    juce::juce_core
+    juce::juce_events
+    juce::juce_audio_basics
+    juce::juce_audio_formats
+    juce::juce_dsp
+    juce::juce_data_structures
+    PUBLIC
+    juce::juce_recommended_config_flags
+    juce::juce_recommended_warning_flags
+)

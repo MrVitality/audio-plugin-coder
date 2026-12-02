@@ -1,0 +1,263 @@
+#include "LanePlayer.h"
+
+namespace mania
+{
+namespace
+{
+    inline double wrap (double x, double len) noexcept
+    {
+        x = std::fmod (x, len);
+        return x < 0.0 ? x + len : x;
+    }
+
+    inline float sampleAt (const juce::AudioBuffer<float>& a, int channel, double pos) noexcept
+    {
+        const int n = a.getNumSamples();
+        const int i0 = (int) pos;
+        const float frac = (float) (pos - i0);
+        const float* d = a.getReadPointer (channel);
+        const float s0 = d[i0 % n], s1 = d[(i0 + 1) % n];
+        return s0 + (s1 - s0) * frac;
+    }
+
+    void panGains (const LaneControls& c, float& l, float& r)
+    {
+        const float gain = c.audible ? juce::Decibels::decibelsToGain (c.gainDb, -59.9f) : 0.0f;
+        const float angle = (juce::jlimit (-1.0f, 1.0f, c.pan) + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
+        l = gain * std::cos (angle) * juce::MathConstants<float>::sqrt2;   // centre = unity
+        r = gain * std::sin (angle) * juce::MathConstants<float>::sqrt2;
+    }
+}
+
+//==============================================================================
+double LanePlayer::readPosition (const LaneSnapshot& s, double ppq)
+{
+    const auto& loop = *s.loop;
+    const double loopBeats = loop.bars * 4.0;
+    const double cropBeats = juce::jlimit (1, loop.bars, s.cropLen) * 4.0;
+    const double beat = s.cropStart * 4.0 + wrap (ppq, cropBeats) - s.nudge * 0.25;
+    return wrap (beat, loopBeats) * loop.samplesPerBeat();
+}
+
+float LanePlayer::holdSecondsFor (int transients, float trim)
+{
+    static const float holds[] = { 0.0f, 0.06f, 0.12f, 0.22f };
+    return holds[juce::jlimit (0, 3, transients)] * (0.5f + juce::jlimit (0.0f, 100.0f, trim) / 100.0f);
+}
+
+float LanePlayer::gateGain (const LaneSnapshot& s, double position, float holdSeconds)
+{
+    const auto& onsets = s.loop->onsets;
+    if (holdSeconds <= 0.0f || ! s.gateAllowed || onsets.empty())
+        return 1.0f;
+
+    const int pos = (int) position;
+    auto it = std::upper_bound (onsets.begin(), onsets.end(), pos);
+    double since;
+    if (it == onsets.begin())
+        since = pos + (s.loop->length() - onsets.back());   // last hit of the previous cycle
+    else
+        since = pos - *(it - 1);
+
+    const double t = since / s.loop->sampleRate;
+    constexpr double release = 0.005;
+    if (t < holdSeconds) return 1.0f;
+    if (t < holdSeconds + release) return (float) (1.0 - (t - holdSeconds) / release);
+    return 0.0f;
+}
+
+void LanePlayer::filterSettings (float v, bool& bypass, bool& highPass, float& cutoffHz)
+{
+    bypass = std::abs (v) < 0.03f;
+    highPass = v > 0.0f;
+    cutoffHz = highPass ? 20.0f * std::pow (200.0f, v) : 200.0f * std::pow (100.0f, 1.0f + v);
+}
+
+//==============================================================================
+void LanePlayer::prepare (double sr, int maxBlockSize)
+{
+    sampleRate = sr;
+    fadeSamples = juce::jmax (1, (int) (sr * 0.010));
+    filter.prepare ({ sr, (juce::uint32) juce::jmax (1, maxBlockSize), 2 });
+    filter.setResonance (0.7071f);
+    gainL.reset (sr, 0.02);
+    gainR.reset (sr, 0.02);
+}
+
+void LanePlayer::publish (LaneSnapshotPtr s)
+{
+    const juce::SpinLock::ScopedLockType sl (pendingLock);
+    pending = std::move (s);
+    hasPending = true;
+}
+
+float LanePlayer::renderSample (const LaneSnapshot& s, double ppq, int channel, float hold) const
+{
+    if (s.loop == nullptr || s.loop->length() == 0)
+        return 0.0f;
+    const double pos = readPosition (s, ppq);
+    return sampleAt (s.loop->audio, channel, pos) * gateGain (s, pos, hold);
+}
+
+void LanePlayer::process (juce::AudioBuffer<float>& out, int start, int numSamples, const Transport& t, const LaneControls& c)
+{
+    // Pick up a newly published snapshot without ever blocking.
+    {
+        const juce::SpinLock::ScopedTryLockType sl (pendingLock);
+        if (sl.isLocked() && hasPending)
+        {
+            queued = pending;   // pending keeps its reference: the audio thread never frees it
+            hasPending = false;
+        }
+    }
+
+    auto startSwap = [this]
+    {
+        previous = current;
+        current = queued;
+        queued.reset();
+        fadeRemaining = previous != nullptr && previous->loop != nullptr ? fadeSamples : 0;
+        if (previous == nullptr || previous->loop == nullptr)
+            fadeRemaining = 0;
+    };
+
+    if (queued != nullptr && (! t.playing || current == nullptr || current->loop == nullptr))
+        startSwap();   // nothing playing: switch straight away
+
+    // Filter settings for this block
+    bool bypass, highPass;
+    float cutoff;
+    filterSettings (c.filter, bypass, highPass, cutoff);
+    if (! bypass)
+    {
+        filter.setType (highPass ? juce::dsp::StateVariableTPTFilterType::highpass
+                                 : juce::dsp::StateVariableTPTFilterType::lowpass);
+        filter.setCutoffFrequency (juce::jlimit (20.0f, 20000.0f, cutoff));
+    }
+    else
+    {
+        filter.reset();
+    }
+
+    float targetL, targetR;
+    panGains (c, targetL, targetR);
+    gainL.setTargetValue (targetL);
+    gainR.setTargetValue (targetR);
+
+    const float hold = holdSecondsFor (c.transients, c.trim);
+    const float transportStep = 1.0f / (float) fadeSamples;
+    float peak = 0.0f;
+
+    for (int i = 0; i < numSamples; ++i)
+    {
+        const double ppq = t.ppq + i * t.beatsPerSample;
+
+        // Bar-quantised swap: start the crossfade on the first sample of the next bar.
+        if (queued != nullptr && t.playing && i > 0)
+        {
+            const double prevPpq = ppq - t.beatsPerSample;
+            if ((juce::int64) std::floor (prevPpq / 4.0) != (juce::int64) std::floor (ppq / 4.0))
+                startSwap();
+        }
+
+        transportGain = t.playing ? juce::jmin (1.0f, transportGain + transportStep)
+                                  : juce::jmax (0.0f, transportGain - transportStep);
+
+        float l = 0.0f, r = 0.0f;
+        if (transportGain > 0.0f)
+        {
+            if (current != nullptr)
+            {
+                l = renderSample (*current, ppq, 0, hold);
+                r = renderSample (*current, ppq, 1, hold);
+            }
+            if (fadeRemaining > 0 && previous != nullptr)
+            {
+                const float w = (float) fadeRemaining / (float) fadeSamples;   // old voice's weight
+                l = l * (1.0f - w) + renderSample (*previous, ppq, 0, hold) * w;
+                r = r * (1.0f - w) + renderSample (*previous, ppq, 1, hold) * w;
+                if (--fadeRemaining == 0)
+                    previous.reset();
+            }
+            l *= transportGain;
+            r *= transportGain;
+        }
+
+        if (! bypass)
+        {
+            l = filter.processSample (0, l);
+            r = filter.processSample (1, r);
+        }
+
+        l *= gainL.getNextValue();
+        r *= gainR.getNextValue();
+
+        out.addSample (0, start + i, l);
+        out.addSample (1, start + i, r);
+        peak = juce::jmax (peak, std::abs (l), std::abs (r));
+    }
+
+    if (peak > meterPeak.load())
+        meterPeak.store (peak);
+
+    if (current != nullptr && current->loop != nullptr && current->loop->length() > 0)
+        playhead.store ((float) (readPosition (*current, t.ppq + numSamples * t.beatsPerSample) / current->loop->length()));
+    else
+        playhead.store (-1.0f);
+}
+
+//==============================================================================
+juce::AudioBuffer<float> LanePlayer::renderOffline (const LaneSnapshot& s, const LaneControls& c)
+{
+    if (s.loop == nullptr || s.loop->length() == 0)
+        return {};
+
+    const auto& loop = *s.loop;
+    const int cropLen = juce::jlimit (1, loop.bars, s.cropLen);
+    const int n = (int) std::lround (cropLen * 4.0 * loop.samplesPerBeat());
+    juce::AudioBuffer<float> out (2, n);
+
+    juce::dsp::StateVariableTPTFilter<float> f;
+    f.prepare ({ loop.sampleRate, (juce::uint32) 512, 2 });
+    f.setResonance (0.7071f);
+    bool bypass, highPass;
+    float cutoff;
+    filterSettings (c.filter, bypass, highPass, cutoff);
+    f.setType (highPass ? juce::dsp::StateVariableTPTFilterType::highpass : juce::dsp::StateVariableTPTFilterType::lowpass);
+    f.setCutoffFrequency (juce::jlimit (20.0f, 20000.0f, cutoff));
+
+    float gl, gr;
+    LaneControls exportControls = c;
+    exportControls.audible = true;   // export what the lane plays, even if muted
+    panGains (exportControls, gl, gr);
+
+    const float hold = holdSecondsFor (c.transients, c.trim);
+    const double beatsPerSample = 1.0 / loop.samplesPerBeat();
+
+    // Run the filter over one cycle first so the export starts in its steady state and loops cleanly.
+    if (! bypass)
+        for (int i = 0; i < n; ++i)
+        {
+            const double pos = readPosition (s, i * beatsPerSample);
+            const float g = gateGain (s, pos, hold);
+            f.processSample (0, sampleAt (loop.audio, 0, pos) * g);
+            f.processSample (1, sampleAt (loop.audio, 1, pos) * g);
+        }
+
+    for (int i = 0; i < n; ++i)
+    {
+        const double pos = readPosition (s, i * beatsPerSample);
+        const float g = gateGain (s, pos, hold);
+        float l = sampleAt (loop.audio, 0, pos) * g;
+        float r = sampleAt (loop.audio, 1, pos) * g;
+        if (! bypass)
+        {
+            l = f.processSample (0, l);
+            r = f.processSample (1, r);
+        }
+        out.setSample (0, i, l * gl);
+        out.setSample (1, i, r * gr);
+    }
+    return out;
+}
+}

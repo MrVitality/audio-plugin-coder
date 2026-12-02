@@ -104,7 +104,7 @@ to words are split off (`Bass01` gives `bass`). The checks run in the order belo
 | LEAD | `lead`, `synth`, `melody`, `chord`, `chords`, `stab`, `arp`, `pluck`, `keys`, `piano`, `organ`, `hook`, `riff` |
 | VOCAL | `vocal`, `vox`, `voice`, `acapella`, `chant`, `spoken`, `adlib` |
 
-The rule `bass` + `drum` resolves to KICK. A PERC loop can go into either PERC1 or PERC2.
+The rule `bass` + `drum` resolves to KICK. VOCAL is checked before LEAD, so "Vocal Hook" goes to VOCAL. A PERC loop can go into either PERC1 or PERC2.
 
 **3. BPM from the name.** Look for a number from 60 to 200 that stands alone or comes before `bpm`
 (`126`, `126bpm`, `126_BPM`). Numbers that are part of a key or Camelot code are skipped.
