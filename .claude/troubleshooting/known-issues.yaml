@@ -243,3 +243,23 @@ issues:
     last_occurred: 2026-12-02
     attempts_before_resolution: 3
     prevention: "Keep every .ps1 pure ASCII (no emoji or symbols). Brace-check scripts after edits. Run native commands as '<cmd> 2>&1' with ErrorActionPreference=Continue inside jobs and read \$LASTEXITCODE."
+
+  - id: webview-005
+    title: "CMake: Could NOT find WebView2 (WebView2 SDK not installed where JUCE looks)"
+    category: webview
+    severity: critical
+    symptoms:
+      - "Could NOT find WebView2 (missing: WebView2_include_dir WebView2_library)"
+      - "Fails in juce_add_plugin for any NEEDS_WEBVIEW2 plugin (root build configures all plugins)"
+    error_patterns:
+      - "Could NOT find WebView2"
+      - "WebView2_include_dir"
+      - "FindWebView2.cmake"
+    root_cause: "JUCE's FindWebView2.cmake only searches %USERPROFILE%\\AppData\\Local\\PackageManagement\\NuGet\\Packages (or JUCE_WEBVIEW2_PACKAGE_LOCATION). An SDK in build\\packages or a WEBVIEW2_PATH env var is ignored."
+    resolution_status: solved
+    resolution_file: resolutions/webview-005-webview2-sdk-not-found.md
+    frequency: 1
+    last_occurred: 2026-12-02
+    attempts_before_resolution: 1
+    prevention: "build-and-install.ps1 runs scripts/install-webview2-sdk.ps1 before configuring (idempotent)."
+    critical_fix: "powershell -ExecutionPolicy Bypass -File .\\scripts\\install-webview2-sdk.ps1"

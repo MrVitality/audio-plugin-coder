@@ -31,7 +31,13 @@ function Watch-TerminalOutput {
         param($cmd, $marker)
         $ErrorActionPreference = 'Continue'
         $global:LASTEXITCODE = 0
-        Invoke-Expression "$cmd 2>&1" | ForEach-Object { "$_" }
+        Invoke-Expression "$cmd 2>&1" | ForEach-Object {
+            if ($_ -is [System.Management.Automation.ErrorRecord]) {
+                # PS 5.1 wraps stderr lines; an empty line shows up as the exception type name.
+                $m = $_.Exception.Message
+                if ($m -eq "System.Management.Automation.RemoteException") { "" } else { $m }
+            } else { "$_" }
+        }
         "$marker$LASTEXITCODE"
     }
 

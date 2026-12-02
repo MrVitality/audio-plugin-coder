@@ -117,6 +117,12 @@ $Generator = Get-VsGenerator -Override $Generator
 Write-Host "Generator: $Generator" -ForegroundColor DarkGray
 Clear-StaleBuildDir -BuildDir $BuildDir -Generator $Generator
 
+# WebView plugins (NEEDS_WEBVIEW2) need the WebView2 SDK where JUCE looks for it. The root build
+# configures every plugin, so make sure it is installed before configuring (no-op when present).
+if ($env:OS -eq "Windows_NT") {
+    & "$PSScriptRoot\install-webview2-sdk.ps1"
+}
+
 Write-Host "Configuring build..." -ForegroundColor Yellow
 $visageFlag = if ($UseVisage) { "-DAPC_ENABLE_VISAGE:BOOL=ON" } else { "" }
 $configureCommand = "cmake -S `"$RootPath`" -B `"$BuildDir`" -G `"$Generator`" -A x64 --fresh $visageFlag"
