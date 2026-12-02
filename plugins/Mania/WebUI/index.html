@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Mania</title>
+<!-- Built from Design/v1-test.html (approved design v1).
+     PLUGIN mode: window.__JUCE__ is injected by JUCE before any script runs.
+     PREVIEW mode: serve this folder over http (ES modules don't load from file://) and the
+     app simulates the engine. -->
+<script>window.__MANIA_HOST__ = typeof window.__JUCE__ !== "undefined";</script>
+<script type="module" src="js/mania.js"></script>
+<style>
+@font-face { font-family: "Inter"; font-weight: 100 900; font-style: normal; font-display: block;
+  src: url("fonts/inter-latin-var.woff2") format("woff2"); }
+@font-face { font-family: "Space Grotesk"; font-weight: 300 700; font-style: normal; font-display: block;
+  src: url("fonts/space-grotesk-latin-var.woff2") format("woff2"); }
+
+:root {
+  --bg: #0A0A0F; --surface: #08080D; --surface-2: #111118;
+  --border: #1F1F2A; --border-strong: #2E2E3D;
+  --text: #C8C8D2; --text-strong: #FAFAFA; --muted: #828997;
+  --accent: #9333EA; --accent-2: #AA5AF7; --wave: rgba(170, 90, 247, 0.55);
+  --ok: #22C55E; --hot: #F59E0B; --clip: #EF4444;
+  --glow: 0 0 24px rgba(147, 51, 234, 0.45);
+  --f-head: "Space Grotesk", "Segoe UI", system-ui, sans-serif;
+  --f-body: "Inter", "Segoe UI", system-ui, sans-serif;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { width: 100%; height: 100%; background: var(--bg); overflow: hidden; }
+body { font-family: var(--f-body); color: var(--text); -webkit-font-smoothing: antialiased;
+  user-select: none; -webkit-user-select: none; font-variant-numeric: tabular-nums; }
+button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+
+#stage { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; }
+#plugin-ui { position: relative; width: 1100px; height: 720px; background: var(--bg);
+  display: flex; flex-direction: column; transform-origin: center center; flex: none; }
+
+/* ---------- shared controls ---------- */
+.btn { height: 28px; padding: 0 12px; border: 1px solid var(--border); font-family: var(--f-head);
+  font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--text);
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.btn:hover { border-color: var(--border-strong); color: var(--text-strong); }
+.btn:active { transform: translateY(1px); }
+.btn.on { background: var(--accent); border-color: var(--accent); color: var(--text-strong); }
+.btn.solo.on { background: var(--accent-2); border-color: var(--accent-2); }
+.btn.icon { width: 28px; padding: 0; justify-content: center; }
+.btn[disabled] { opacity: .35; pointer-events: none; }
+.seg { display: inline-flex; }
+.seg .btn + .btn { margin-left: -1px; }
+.seg .btn.on { position: relative; z-index: 1; }
+.lbl { font-family: var(--f-head); font-size: 10px; font-weight: 600; letter-spacing: .12em;
+  text-transform: uppercase; color: var(--muted); }
+.knob { position: relative; display: inline-flex; flex-direction: column; align-items: center; cursor: ns-resize; }
+.knob svg { display: block; overflow: visible; }
+.knob .kv { position: absolute; left: 50%; bottom: calc(100% + 6px); transform: translateX(-50%);
+  background: var(--surface); border: 1px solid var(--border-strong); color: var(--text-strong);
+  font-size: 10.5px; padding: 3px 6px; white-space: nowrap; pointer-events: none; opacity: 0;
+  transition: opacity .1s; z-index: 30; }
+.knob:hover .kv, .knob.drag .kv { opacity: 1; }
+.knob .kl { margin-top: 3px; }
+.caret::after { content: ""; display: inline-block; border: 4px solid transparent; border-top-color: currentColor;
+  border-bottom-width: 0; vertical-align: middle; }
+.ltype .caret { display: inline-flex; align-items: center; color: var(--muted); }
+
+/* ---------- header ---------- */
+.hdr { height: 56px; flex: none; display: flex; align-items: center; gap: 10px; padding: 0 16px;
+  background: var(--surface-2); border-bottom: 1px solid var(--border); }
+.title { font-family: var(--f-head); font-weight: 700; font-size: 22px; letter-spacing: .18em;
+  color: var(--text-strong); margin-right: 6px; }
+.packinfo { font-size: 11px; color: var(--muted); border-left: 1px solid var(--border); padding-left: 12px;
+  margin-right: 6px; line-height: 1.25; }
+.packinfo b { color: var(--text); font-weight: 600; }
+.spacer { flex: 1; }
+.bpm { font-size: 11px; color: var(--muted); border: 1px solid var(--border); height: 28px; padding: 0 10px;
+  display: inline-flex; align-items: center; gap: 6px; }
+.bpm b { font-family: var(--f-head); font-size: 14px; color: var(--text-strong); font-weight: 600; }
+
+/* ---------- lanes ---------- */
+#lanes { flex: 1; min-height: 0; padding: 8px; display: flex; flex-direction: column; gap: 4px; position: relative; }
+.lane { position: relative; height: 57px; flex: none; display: flex; align-items: center; gap: 10px;
+  background: var(--surface); border: 1px solid var(--border); padding: 0 10px 0 0; }
+.lane::before { content: ""; position: absolute; left: -1px; top: -1px; bottom: -1px; width: 3px;
+  background: transparent; }
+.lane.locked::before { background: var(--accent); }
+.lane:hover { border-color: var(--border-strong); }
+.lane.dim .wavewrap, .lane.dim .lname { opacity: .35; }
+.idx { width: 26px; flex: none; text-align: center; font-family: var(--f-head); font-size: 11px; color: var(--muted); }
+.lname { width: 148px; flex: none; min-width: 0; }
+.ltype { font-family: var(--f-head); font-size: 13px; font-weight: 600; letter-spacing: .08em;
+  color: var(--text-strong); display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.ltype:hover { color: var(--accent-2); }
+.lfile { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  margin-top: 2px; }
+.badges { display: flex; gap: 4px; margin-top: 3px; }
+.badge { font-size: 9.5px; border: 1px solid var(--border); padding: 0 5px; line-height: 14px; color: var(--text); }
+.badge .to { color: var(--accent-2); }
+.wavewrap { flex: 1; min-width: 0; height: 44px; position: relative; border: 1px solid var(--border);
+  background: #06060A; transition: border-color .18s; }
+.wavewrap.flash { border-color: var(--accent-2); }
+.wavewrap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.wavewrap .empty { position: absolute; inset: 0; display: flex; align-items: center; padding: 0 12px;
+  font-size: 11px; color: var(--muted); }
+.wavewrap .rendering { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; overflow: hidden; }
+.wavewrap .rendering::after { content: ""; position: absolute; top: 0; bottom: 0; width: 30%;
+  background: var(--accent-2); animation: indet 0.9s linear infinite; }
+@keyframes indet { from { left: -30%; } to { left: 100%; } }
+.ctrls { flex: none; display: flex; align-items: center; gap: 8px; }
+.ctrls .btn { height: 26px; }
+.ctrls .btn.lock { width: 46px; justify-content: center; padding: 0; }
+.ctrls .btn.icon, .ctrls .btn.ms { width: 26px; padding: 0; justify-content: center; }
+.dice svg { width: 14px; height: 14px; }
+.meter { width: 6px; height: 40px; background: #06060A; border: 1px solid var(--border); position: relative; overflow: hidden; }
+.meter i { position: absolute; left: 0; right: 0; bottom: 0; height: 0;
+  background: linear-gradient(to top, var(--ok) 0%, var(--ok) 70%, var(--hot) 85%, var(--clip) 100%);
+  background-size: 100% 40px; background-position: bottom; }
+.meter em { position: absolute; left: 0; right: 0; height: 1px; background: var(--text-strong); bottom: 0; }
+.chev { width: 20px; height: 26px; display: flex; align-items: center; justify-content: center; color: var(--muted); }
+.chev:hover { color: var(--text-strong); }
+.chev svg { width: 12px; height: 12px; transition: transform .15s; }
+.lane.open .chev svg { transform: rotate(180deg); }
+.drag { width: 54px; height: 40px; border: 1px dashed var(--border-strong); font-family: var(--f-head);
+  font-size: 10px; font-weight: 600; letter-spacing: .1em; color: var(--text); display: flex;
+  flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: grab; position: relative; }
+.drag:hover { border-color: var(--accent-2); color: var(--text-strong); }
+.drag svg.grip { width: 14px; height: 10px; }
+.drag .ring { position: absolute; inset: -1px; pointer-events: none; }
+.drag[disabled] { opacity: .35; pointer-events: none; }
+
+.drawer { position: absolute; left: 8px; right: 8px; height: 46px; z-index: 20; display: none;
+  background: var(--surface-2); border: 1px solid var(--border-strong); border-top: 1px solid var(--accent);
+  align-items: center; gap: 18px; padding: 0 16px 0 186px; }
+.drawer.show { display: flex; }
+.drawer .grp { display: flex; align-items: center; gap: 8px; }
+.stepper { display: inline-flex; align-items: center; }
+.stepper .btn { width: 24px; padding: 0; justify-content: center; height: 26px; }
+.stepper span { min-width: 46px; height: 26px; border-top: 1px solid var(--border); border-bottom: 1px solid var(--border);
+  display: inline-flex; align-items: center; justify-content: center; font-size: 11px; color: var(--text-strong); }
+.drawer .seg .btn { height: 26px; min-width: 28px; justify-content: center; padding: 0 6px; }
+
+/* ---------- footer ---------- */
+.ftr { height: 80px; flex: none; display: flex; align-items: center; padding: 0 16px; gap: 18px;
+  background: var(--surface-2); border-top: 1px solid var(--border); }
+.fgrp { display: flex; align-items: center; gap: 10px; }
+.fcol { display: flex; flex-direction: column; gap: 6px; }
+#btn_spin { width: 220px; height: 52px; background: var(--accent); color: var(--text-strong);
+  font-family: var(--f-head); font-size: 20px; font-weight: 700; letter-spacing: .22em; box-shadow: var(--glow);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1;
+  transition: box-shadow .18s, background .12s; }
+#btn_spin small { font-family: var(--f-body); font-size: 9.5px; letter-spacing: .06em; font-weight: 500;
+  opacity: .75; margin-top: 4px; text-transform: none; }
+#btn_spin:hover { background: var(--accent-2); }
+#btn_spin:active { transform: translateY(1px); }
+#btn_spin.pulse { box-shadow: 0 0 36px rgba(147, 51, 234, 0.7); }
+#btn_spin[disabled] { opacity: .35; box-shadow: none; pointer-events: none; }
+.mmeter { display: flex; gap: 2px; height: 52px; }
+.mmeter .meter { height: 52px; width: 7px; }
+.mmeter .meter i { background-size: 100% 52px; }
+
+/* ---------- status, menus, toast ---------- */
+.status { height: 22px; flex: none; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 16px; font-size: 10.5px; color: var(--muted); border-top: 1px solid var(--border); }
+.status .live { color: var(--text); }
+.menu { position: absolute; z-index: 50; min-width: 150px; background: var(--surface);
+  border: 1px solid var(--border-strong); padding: 4px 0; display: none; }
+.menu.show { display: block; }
+.menu .mi { padding: 6px 12px; font-size: 11.5px; color: var(--text); cursor: pointer; display: flex;
+  justify-content: space-between; gap: 16px; }
+.menu .mi:hover { background: var(--surface-2); color: var(--text-strong); }
+.menu .mi.sel { color: var(--accent-2); }
+.menu .mi small { color: var(--muted); }
+.menu .sep { height: 1px; background: var(--border); margin: 4px 0; }
+.menu .mh { padding: 6px 12px 4px; }
+.toast { position: absolute; left: 50%; top: 64px; margin-left: -210px; width: 420px; z-index: 60; background: var(--surface);
+  border: 1px solid var(--border-strong); border-left: 3px solid var(--accent); padding: 10px 14px;
+  font-size: 11.5px; color: var(--text); max-width: 420px; opacity: 0; transform: translateY(-6px);
+  transition: opacity .18s, transform .18s; pointer-events: none; text-align: center; }
+.toast.show { opacity: 1; transform: none; }
+.toast b { color: var(--text-strong); font-weight: 600; }
+</style>
+</head>
+<body>
+<div id="stage">
+<div id="plugin-ui">
+
+  <header class="hdr">
+    <div class="title">MANIA</div>
+    <div class="packinfo" id="packinfo"></div>
+    <button class="btn" id="btn_add_pack">+ Add pack</button>
+    <button class="btn" id="btn_new">New</button>
+    <button class="btn" id="btn_open">Open</button>
+    <button class="btn" id="btn_save">Save</button>
+    <div class="spacer"></div>
+    <button class="btn on" id="key_on" title="Keep bass, lead and tuned perc in key">Key</button>
+    <button class="btn caret" id="key_root" style="width:54px;justify-content:space-between">A</button>
+    <div class="seg" id="key_scale"><button class="btn on" data-v="0">Min</button><button class="btn" data-v="1">Maj</button></div>
+    <div class="spacer"></div>
+    <button class="btn icon" id="btn_undo" title="Undo (Ctrl+Z)">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg></button>
+    <button class="btn icon" id="btn_redo" title="Redo (Ctrl+Shift+Z)">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></svg></button>
+    <div class="bpm" title="Tempo follows your DAW"><b id="host_bpm">126.00</b> BPM &#183; HOST</div>
+  </header>
+
+  <section id="lanes"></section>
+
+  <footer class="ftr">
+    <div class="fgrp">
+      <div class="fcol">
+        <span class="lbl">Transients</span>
+        <div class="seg" id="transients">
+          <button class="btn on" data-v="0">Off</button><button class="btn" data-v="1">S</button><button class="btn" data-v="2">M</button><button class="btn" data-v="3">L</button>
+        </div>
+      </div>
+      <div id="trim"></div>
+      <div class="fcol">
+        <span class="lbl">Safety</span>
+        <button class="btn on" id="limiter_on">Limit</button>
+      </div>
+    </div>
+    <div class="spacer"></div>
+    <button id="btn_spin">SPIN<small>Re-rolls every unlocked lane &#183; Space</small></button>
+    <button class="btn" id="btn_drag_all" style="height:52px;padding:0 14px;flex-direction:column;gap:2px;justify-content:center">
+      <svg width="16" height="12" viewBox="0 0 16 12" fill="currentColor"><circle cx="3" cy="3" r="1.3"/><circle cx="8" cy="3" r="1.3"/><circle cx="13" cy="3" r="1.3"/><circle cx="3" cy="9" r="1.3"/><circle cx="8" cy="9" r="1.3"/><circle cx="13" cy="9" r="1.3"/></svg>
+      Drag all</button>
+    <div class="spacer"></div>
+    <div class="fgrp">
+      <div id="master_vol"></div>
+      <div class="mmeter" id="master_meter"><div class="meter"><i></i><em></em></div><div class="meter"><i></i><em></em></div></div>
+    </div>
+  </footer>
+
+  <div class="status"><span id="status_text"></span><span><span id="build_text">Mania</span> &#183; <span class="live" id="mode_text">preview</span></span></div>
+
+  <div class="menu" id="menu"></div>
+  <div class="toast" id="toast"></div>
+</div>
+</div>
+
+</body>
+</html>

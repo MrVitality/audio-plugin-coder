@@ -35,7 +35,7 @@ Lane index `N` runs from 1 to 9: KICK, BASS, HATS, CLAP, PERC1, PERC2, TOPS, LEA
 | `lane{N}_solo` | Lane Solo | Bool | off / on | off | - |
 | `lane{N}_lock` | Lane Lock | Bool | off / on | off | - |
 
-That makes 6 + (6 × 9) = **60 parameters**.
+That makes 7 + (6 × 9) = **61 parameters**.
 
 **Parameter notes**
 - `transients` sets the gate hold per hit: S ≈ 60 ms, M ≈ 120 ms, L ≈ 220 ms. `trim` scales it between 0.5× and 1.5×.
