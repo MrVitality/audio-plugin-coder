@@ -1,0 +1,141 @@
+# Mania - Parameter Specification
+
+Mania has two kinds of control:
+
+- **A. Automatable parameters.** These are APVTS host parameters. The host saves and automates them.
+- **B. Session state.** This is non-automatable data: loops, pool and per-lane edits. It is saved in the plugin
+  state chunk and in `.mania` session files, and it is covered by UNDO/REDO.
+
+Lane index `N` runs from 1 to 9: KICK, BASS, HATS, CLAP, PERC1, PERC2, TOPS, LEAD, VOCAL.
+
+---
+
+## A. Automatable parameters
+
+### Global
+
+| ID | Name | Type | Range | Default | Unit |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `master_vol` | Master | Float | -60.0 to +6.0 | 0.0 | dB |
+| `key_on` | KEY | Bool | off / on | on | - |
+| `key_root` | Root | Choice | C, C#, D, D#, E, F, F#, G, G#, A, A#, B | A | - |
+| `key_scale` | Scale | Choice | Minor, Major | Minor | - |
+| `transients` | Transients | Choice | OFF, S, M, L | OFF | - |
+| `trim` | Trim | Float | 0.0 to 100.0 | 50.0 | % |
+| `limiter_on` | Safety Limiter | Bool | off / on | on | - |
+
+### Per lane (×9, `N` = 1-9)
+
+| ID | Name | Type | Range | Default | Unit |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `lane{N}_vol` | Lane Volume | Float | -60.0 to +6.0 | 0.0 | dB |
+| `lane{N}_pan` | Lane Pan | Float | -1.0 to +1.0 | 0.0 | L/R |
+| `lane{N}_filter` | Lane Filter | Float | -1.0 to +1.0 (−: LP, +: HP, 0: bypass) | 0.0 | - |
+| `lane{N}_mute` | Lane Mute | Bool | off / on | off | - |
+| `lane{N}_solo` | Lane Solo | Bool | off / on | off | - |
+| `lane{N}_lock` | Lane Lock | Bool | off / on | off | - |
+
+That makes 6 + (6 × 9) = **60 parameters**.
+
+**Parameter notes**
+- `transients` sets the gate hold per hit: S ≈ 60 ms, M ≈ 120 ms, L ≈ 220 ms. `trim` scales it between 0.5× and 1.5×.
+  It is never applied to KICK, BASS, LEAD or VOCAL, whatever the lane type.
+- The `lane{N}_filter` curve is exponential. Full left gives a 200 Hz LP, full right a 4 kHz HP, at resonance 0.7.
+  Around 0 there is a ±0.03 dead zone where the filter is fully bypassed.
+- `lane{N}_lock` stops SPIN from replacing that lane. The per-lane re-spin still works on a locked lane.
+
+---
+
+## B. Session state (non-automatable, undoable)
+
+### Per lane
+
+| Field | Type | Range | Default |
+| :--- | :--- | :--- | :--- |
+| `type` | Enum | KICK, BASS, HATS, CLAP, PERC, TOPS, LEAD, VOCAL | the lane's own type |
+| `loopId` | String (pool hash) | any pool entry or empty | empty |
+| `cropStartBar` | Int | 0 to 7 | 0 |
+| `cropLengthBars` | Int | 1, 2, 4, 8 | the loop's full length |
+| `nudgeSteps` | Int | -15 to +15 (1/16 notes, wraps) | 0 |
+
+### Global
+
+| Field | Type | Notes |
+| :--- | :--- | :--- |
+| `packs` | List of paths | Folders or `.zip` files, in load order |
+| `pool` | List of LoopInfo | Cached analysis (see below) |
+| `seed` | uint64 | Random per session, advances with each spin |
+| `sessionName` | String | Names the exports sub-folder |
+
+### LoopInfo (cached analysis per file)
+
+| Field | Source |
+| :--- | :--- |
+| `path` / `zipEntry` | file system |
+| `hash` | path + size + mtime |
+| `category` | file-name keywords |
+| `bpm` | file name, else derived from length |
+| `bars` | length × bpm / 240 (assumes 4/4), capped at 8 |
+| `keyRoot`, `keyMode` | file name (may be unknown) |
+| `isTunedPerc` | a PERC loop whose name carries a key |
+
+---
+
+## C. Classification rules (by file name)
+
+Names are matched case-insensitively on word tokens. The separators `_ - . space` split tokens, and digits next
+to words are split off (`Bass01` gives `bass`). The checks run in the order below.
+
+**1. Exclude a file if any of these match:**
+`one shot`, `oneshot`, `one-shot`, `hit`, `shot`, `fx`, `sfx`, `riser`, `uplifter`, `downlifter`, `sweep`, `impact`,
+`crash`, `texture`, `atmos`, `atmosphere`, `ambience`, `pad`, `drone`, `fill`, `full`, `drum loop`, `drumloop`,
+`drums`, `beat`, `kit`, `stem` (when combined with `mix`), and also any file shorter than 1 bar at its detected BPM.
+
+**2. Map to a lane (first match wins):**
+
+| Lane | Keywords |
+| :--- | :--- |
+| KICK | `kick`, `kik`, `bd`, `bassdrum` |
+| CLAP | `clap`, `snare`, `snr`, `sd`, `rim` |
+| HATS | `hat`, `hats`, `hihat`, `hh`, `openhat`, `oh`, `ch`, `closedhat`, `shaker` (if no `perc`) |
+| TOPS | `top`, `tops`, `toploop`, `ride`, `cymbal`, `cym` |
+| PERC | `perc`, `percussion`, `conga`, `bongo`, `tom`, `tambourine`, `tamb`, `clave`, `cowbell`, `block`, `bell`, `shaker` |
+| BASS | `bass`, `bassline`, `sub`, `808`, `reese` |
+| LEAD | `lead`, `synth`, `melody`, `chord`, `chords`, `stab`, `arp`, `pluck`, `keys`, `piano`, `organ`, `hook`, `riff` |
+| VOCAL | `vocal`, `vox`, `voice`, `acapella`, `chant`, `spoken`, `adlib` |
+
+The rule `bass` + `drum` resolves to KICK. A PERC loop can go into either PERC1 or PERC2.
+
+**3. BPM from the name.** Look for a number from 60 to 200 that stands alone or comes before `bpm`
+(`126`, `126bpm`, `126_BPM`). Numbers that are part of a key or Camelot code are skipped.
+
+**4. BPM from the length** (when step 3 fails). Try 1, 2, 4 and 8 bars of 4/4 and keep the candidate BPM that
+falls in 70-180 and sits closest to a whole number. If the computed BPM is within ±0.5 % of a whole number, round it to that number.
+
+**5. Key from the name.** Recognised forms:
+- `C`, `C#`, `Db` followed by `m`, `min`, `minor`, `maj` or `major`
+- `Am`, `F#m`
+- Camelot `1A`-`12A` (minor) and `1B`-`12B` (major)
+
+Single-letter tokens such as `A` or `E` count as keys only next to a mode word or a BPM token, to avoid false matches.
+
+---
+
+## D. KEY logic
+
+When `key_on` is on, for each lane picked by SPIN or re-spin:
+
+| Lane type | Rule |
+| :--- | :--- |
+| BASS, LEAD | Pick from loops whose key is within ±1 semitone of the target, after mapping relative major/minor to the target scale. Pitch-shift by the remaining distance. If none qualify, fall back to any loop and play it unshifted. |
+| PERC (tuned) | Shift up to ±2 st so the loop's root lands on the target root or its fifth, whichever is closer. |
+| PERC (untuned), CLAP | Never shifted. |
+| KICK, HATS, TOPS, VOCAL | Never shifted, never filtered by key. |
+
+## E. Export (DRAG)
+
+- Output is a 24-bit WAV at the host sample rate, length `cropLengthBars` at host BPM, with every per-lane process baked in.
+  Master volume is **not** applied.
+- Files go to `%USERPROFILE%\Music\Mania\Exports\<sessionName>\<Lane>_<bpm>_<key>_<shortHash>.wav`.
+- DRAG ALL renders all non-empty, non-muted lanes and drags them as a multi-file drop.
+- There is a single `canExport()` check that always returns true in v1. It is the seam for future licensing.
