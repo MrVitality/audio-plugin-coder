@@ -1,6 +1,13 @@
 # Gnarly3 Plugin (Visage)
 # Cross-platform: Windows (VST3), macOS (VST3/AU), Linux (VST3/LV2)
 
+# Visage is only added when APC_ENABLE_VISAGE=ON (root CMakeLists). Skip this plugin otherwise,
+# so building any WebView plugin from the root does not fail on a missing visage::visage target.
+if(NOT APC_ENABLE_VISAGE)
+    message(STATUS "gnarly3: skipped (Visage plugin; configure with -DAPC_ENABLE_VISAGE=ON to build it)")
+    return()
+endif()
+
 # ============================================
 # PLATFORM-SPECIFIC CONFIGURATION
 # ============================================
