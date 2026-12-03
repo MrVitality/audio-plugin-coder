@@ -170,7 +170,8 @@ jobs:
         run: |
           EXTRA=""
           if grep -q "visage::" "plugins/${{ matrix.plugin }}/CMakeLists.txt"; then EXTRA="-DAPC_ENABLE_VISAGE=ON"; fi
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DAPC_ONLY_PLUGINS="${{ matrix.plugin }}" $EXTRA
+          # PIC: static libraries such as Visage are linked into the plugin shared objects.
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DAPC_ONLY_PLUGINS="${{ matrix.plugin }}" $EXTRA
 
       # Builds every format the plugin declares (not all plugins have LV2). xvfb: the LV2 manifest
       # generator and WebView plugins need a display after linking.
