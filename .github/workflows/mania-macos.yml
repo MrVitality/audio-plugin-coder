@@ -1,0 +1,73 @@
+name: Mania macOS
+
+# Universal (Apple Silicon + Intel) macOS build of Mania for testers.
+# Runs when Mania changes on a pushed branch, or by hand (Actions tab > Mania macOS > Run workflow).
+# Produces an unsigned, ad-hoc signed test build: Mania-macOS.zip (VST3 + AU + Standalone + installer).
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "plugins/Mania/**"
+      - ".github/workflows/mania-macos.yml"
+
+jobs:
+  build:
+    runs-on: macos-14
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Configure (Xcode, universal, macOS 10.15+)
+        run: |
+          cmake -S . -B build -G Xcode \
+            -DAPC_ONLY_PLUGINS=Mania \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
+
+      - name: Build VST3, AU, Standalone, tests
+        run: |
+          cmake --build build --config Release --parallel 4 \
+            --target Mania_VST3 Mania_AU Mania_Standalone ManiaTests
+
+      - name: Unit tests
+        run: |
+          TESTS=$(find build -type f -name ManiaTests -perm -u+x | head -1)
+          echo "Running $TESTS"
+          "$TESTS"
+
+      - name: Collect + ad-hoc sign
+        run: |
+          ART=$(find build -type d -name "Mania_artefacts" | head -1)/Release
+          mkdir -p dist/Mania-macOS
+          cp -R "$ART/VST3/Mania.vst3" "$ART/AU/Mania.component" "$ART/Standalone/Mania.app" dist/Mania-macOS/
+          cp "plugins/Mania/Installer/macOS/Install Mania.command" plugins/Mania/Installer/macOS/README-macOS.txt dist/Mania-macOS/
+          cp plugins/Mania/Documentation/USER_MANUAL.md dist/Mania-macOS/
+          chmod +x "dist/Mania-macOS/Install Mania.command"
+          for b in dist/Mania-macOS/Mania.vst3 dist/Mania-macOS/Mania.component dist/Mania-macOS/Mania.app; do
+            codesign --force --deep --sign - "$b"
+            codesign --verify --deep --strict "$b"
+            lipo -info "$(find "$b/Contents/MacOS" -type f | head -1)"
+          done
+
+      - name: Validate Audio Unit (auval)
+        continue-on-error: true
+        run: |
+          mkdir -p ~/Library/Audio/Plug-Ins/Components
+          cp -R dist/Mania-macOS/Mania.component ~/Library/Audio/Plug-Ins/Components/
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -a | grep -i mnix || true
+          auval -v aumu Mnia Mnix
+
+      - name: Zip
+        run: |
+          cd dist && ditto -c -k --sequesterRsrc --keepParent Mania-macOS Mania-macOS.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mania-macOS
+          path: dist/Mania-macOS.zip
+          retention-days: 30

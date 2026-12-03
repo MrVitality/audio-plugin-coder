@@ -75,11 +75,18 @@ message(STATUS "Scanning for plugins in: ${CMAKE_CURRENT_SOURCE_DIR}/plugins")
 
 file(GLOB PLUGIN_DIRS "${CMAKE_CURRENT_SOURCE_DIR}/plugins/*")
 
+# Optional: configure only some plugins, e.g. -DAPC_ONLY_PLUGINS=Mania (CI builds of one plugin).
+set(APC_ONLY_PLUGINS "" CACHE STRING "Semicolon list of plugin folders to configure (empty = all)")
+
 set(APC_PLUGIN_COUNT 0)
 
 foreach(PLUGIN_DIR ${PLUGIN_DIRS})
     get_filename_component(DIR_NAME ${PLUGIN_DIR} NAME)
     
+    if(APC_ONLY_PLUGINS AND NOT DIR_NAME IN_LIST APC_ONLY_PLUGINS)
+        continue()
+    endif()
+
     if(IS_DIRECTORY "${PLUGIN_DIR}")
         if(EXISTS "${PLUGIN_DIR}/CMakeLists.txt")
             message(STATUS " -> FOUND: ${DIR_NAME}")

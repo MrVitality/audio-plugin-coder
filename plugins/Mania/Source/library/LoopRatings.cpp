@@ -4,8 +4,11 @@ namespace mania
 {
 juce::File LoopRatings::defaultFile()
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory)
-        .getChildFile ("Mania").getChildFile ("LoopRatings.xml");
+    auto dir = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+   #if JUCE_MAC
+    dir = dir.getChildFile ("Application Support");   // ~/Library on macOS; settings belong one level down
+   #endif
+    return dir.getChildFile ("Mania").getChildFile ("LoopRatings.xml");
 }
 
 LoopRatings::LoopRatings() : file (defaultFile())
