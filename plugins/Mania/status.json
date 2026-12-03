@@ -1,0 +1,79 @@
+{
+  "plugin_name": "Mania",
+  "version": "v0.3.0",
+  "current_phase": "code_complete",
+  "ui_framework": "webview",
+  "complexity_score": 4,
+  "created_at": "2026-12-02T00:00:00Z",
+  "last_modified": "2026-12-03T05:30:00Z",
+  "phase_history": [
+    {
+      "phase": "ideation",
+      "completed_at": "2026-12-02T00:00:00Z",
+      "notes": "Loop-groove instrument modelled on Loopworm's behaviour, Manix Entertainment branding. 9 lanes, SPIN/LOCK, KEY retune, tempo lock, crop/nudge, transient gate, drag-to-DAW export, .zip packs, session save + undo/redo. Windows VST3. User prefers WebView UI. Styling taken from manixentertainment.com (see .ideas/brand-reference.md); no logos in UI."
+    },
+    {
+      "phase": "plan",
+      "completed_at": "2026-12-02T00:00:00Z",
+      "framework_selected": "webview",
+      "notes": "Instrument with off-thread render pipeline (Signalsmith Stretch, MIT) and lock-free bar-quantised lane swaps. 9 implementation phases; drag-out from WebView2 is the top risk and is prototyped first."
+    },
+    {
+      "phase": "design",
+      "completed_at": "2026-12-02T14:00:00Z",
+      "notes": "Design v1 approved (user ran /impl). Manix style, 1100x720 scalable, 9 horizontal lanes."
+    },
+    {
+      "phase": "code_4.0_webview_conversion",
+      "completed_at": "2026-12-02T15:30:00Z",
+      "notes": "WebUI/ production UI + C++ skeleton (61 params, relays/attachments, undo/redo natives, hostInfo events). Builds on Linux (VST3+Standalone); Standalone renders UI. Awaiting user approval before DSP (Phase 4.1+)."
+    },
+    {
+      "phase": "code",
+      "completed_at": "2026-12-02T21:00:00Z",
+      "notes": "Engine complete: pack scanning (folder/zip), name parsing, tempo/KEY rendering (Signalsmith), host-synced lanes with bar-quantised swaps, gate, DJ filter, mixer, limiter, undoable session, .mania files, export + drag, UI wiring. Windows DAW validation pending."
+    },
+    {
+      "phase": "code_extras",
+      "completed_at": "2026-12-02T22:30:00Z",
+      "notes": "Per-lane swing, SPIN drums/music, favourite/ban (global), FILL every 4/8 bars (swap/drop/roll with alternate loops), MIDI note control (C1 spin, C#1 drums, D1 music, C2.. mutes, C3.. re-spins). 72 params; MIDI-CC parameter emulation off."
+    },
+    {
+      "phase": "code_v0.2",
+      "completed_at": "2026-12-03T06:00:00Z",
+      "notes": "Groove slots A-D + SPIN history, lane arrows, REVERSE/OCTAVE, PREVIEW (plays with host stopped), DRAG MIX, ENERGY macro, multi-out (9 optional stereo lane buses + OWN OUT), performance FX (stutter/reverse/filter/tape stop; keys QWER, MIDI C4-D#4), CHOP, reverb/delay sends, key detection from audio, Build around my loop, banned-loops list, waveforms shaped by TRANSIENTS + swing, Mac labels. Fixed: LIMIT added ~6 dB make-up + clipped (new SafetyLimiter); zip-pack loops could render silent (dangling MemoryInputStream). UI 1240x720. 100 params. macOS test-build workflow + tester installer."
+    },
+    {
+      "phase": "code_v0.3",
+      "completed_at": "2026-12-03T08:00:00Z",
+      "notes": "Bar-quantised start/stop: lane M/S, MIDI C2-G#2 and new master STOP/START (MIDI A2) switch on the next grid line (launch_q: Off/1 Beat/1 Bar/2 Bars/4 Bars, default 1 Bar); block split at the switch sample, 3 ms ramp, waiting M blinks. 102 params. Fill Style became a dropdown to make room."
+    }
+  ],
+  "validation": {
+    "creative_brief_exists": true,
+    "parameter_spec_exists": true,
+    "architecture_defined": true,
+    "ui_framework_selected": true,
+    "design_complete": true,
+    "code_complete": true,
+    "tests_passed": false,
+    "ship_ready": false,
+    "tests_note": "Linux: ManiaTests 55/55, ManiaHostTest (real VST3) pass on folder + zip packs incl. MIDI, quantised start/stop, FX, LIMIT, ENERGY; UI checked in Chromium (preview + mocked plugin bridge) and the JACK standalone. Windows/Ableton Live 12 checks (DRAG, multi-out) and macOS build pending."
+  },
+  "framework_selection": {
+    "decision": "webview",
+    "rationale": "Dense interactive UI (9 waveform lanes, drag handles, crop/nudge editing, scan progress) and brand-matched styling from manixentertainment.com; user chose WebView; repo has a shipped WebView2 reference (CloudWash).",
+    "implementation_strategy": "phased"
+  },
+  "error_recovery": {
+    "last_backup": null,
+    "rollback_available": false,
+    "error_log": []
+  },
+  "distribution": {
+    "windows": "Inno Setup installer (Installer/Windows/Mania.iss), built + install/uninstall-tested by .github/workflows/mania-installers.yml",
+    "macos": "Install Mania.pkg in Mania-<version>-macOS.dmg (Installer/macOS/build-pkg.sh), universal, install-tested in CI",
+    "signed": false,
+    "notes": "Code signing (Windows) and Developer ID signing + notarisation (macOS) still needed before sale."
+  }
+}

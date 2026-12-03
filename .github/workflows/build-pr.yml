@@ -65,25 +65,29 @@ jobs:
       - name: Setup MSVC
         uses: ilammy/msvc-dev-cmd@v1
 
+      # Runners now ship Visual Studio 2026; Ninja + the MSVC environment works with any VS version.
+      - name: Install WebView2 SDK
+        shell: pwsh
+        run: ./scripts/install-webview2-sdk.ps1
+
       - name: Configure CMake
+        shell: pwsh
         run: |
-          cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+          $extra = @()
+          if (Select-String -Quiet -SimpleMatch -Pattern "visage::" -Path "plugins/${{ matrix.plugin }}/CMakeLists.txt") { $extra += "-DAPC_ENABLE_VISAGE=ON" }
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release "-DAPC_ONLY_PLUGINS=${{ matrix.plugin }}" @extra
 
-      - name: Build VST3
-        run: |
-          cmake --build build --config Release --target "${{ matrix.plugin }}_VST3"
-
-      - name: Build Standalone
-        run: |
-          cmake --build build --config Release --target "${{ matrix.plugin }}_Standalone"
+      - name: Build all formats
+        shell: pwsh
+        run: cmake --build build --target "${{ matrix.plugin }}_All"
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: windows-${{ matrix.plugin }}-pr
           path: |
-            build/*_artefacts/Release/*.vst3
-            build/*_artefacts/Release/*.exe
+            build/plugins/${{ matrix.plugin }}/${{ matrix.plugin }}_artefacts/Release/VST3/
+            build/plugins/${{ matrix.plugin }}/${{ matrix.plugin }}_artefacts/Release/Standalone/
           retention-days: 7
 
   # ============================================
@@ -108,30 +112,24 @@ jobs:
 
       - name: Configure CMake
         run: |
+          EXTRA=""
+          if grep -q "visage::" "plugins/${{ matrix.plugin }}/CMakeLists.txt"; then EXTRA="-DAPC_ENABLE_VISAGE=ON"; fi
           cmake -S . -B build -G Xcode \
+            -DAPC_ONLY_PLUGINS="${{ matrix.plugin }}" $EXTRA \
             -DCMAKE_OSX_ARCHITECTURES="x86_64;arm64" \
-            -DCMAKE_OSX_DEPLOYMENT_TARGET=10.13
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
 
-      - name: Build VST3
-        run: |
-          cmake --build build --config Release --target "${{ matrix.plugin }}_VST3"
-
-      - name: Build AU
-        run: |
-          cmake --build build --config Release --target "${{ matrix.plugin }}_AU"
-
-      - name: Build Standalone
-        run: |
-          cmake --build build --config Release --target "${{ matrix.plugin }}_Standalone"
+      - name: Build all formats
+        run: cmake --build build --config Release --target "${{ matrix.plugin }}_All"
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: macos-${{ matrix.plugin }}-pr
           path: |
-            build/*_artefacts/Release/*.vst3
-            build/*_artefacts/Release/*.component
-            build/*_artefacts/Release/*.app
+            build/plugins/${{ matrix.plugin }}/${{ matrix.plugin }}_artefacts/Release/VST3/
+            build/plugins/${{ matrix.plugin }}/${{ matrix.plugin }}_artefacts/Release/AU/
+            build/plugins/${{ matrix.plugin }}/${{ matrix.plugin }}_artefacts/Release/Standalone/
           retention-days: 7
 
   # ============================================
@@ -170,28 +168,22 @@ jobs:
 
       - name: Configure CMake
         run: |
-          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          EXTRA=""
+          if grep -q "visage::" "plugins/${{ matrix.plugin }}/CMakeLists.txt"; then EXTRA="-DAPC_ENABLE_VISAGE=ON"; fi
+          # PIC: static libraries such as Visage are linked into the plugin shared objects.
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_POSITION_INDEPENDENT_CODE=ON -DAPC_ONLY_PLUGINS="${{ matrix.plugin }}" $EXTRA
 
-      - name: Build VST3
-        run: |
-          cmake --build build --target "${{ matrix.plugin }}_VST3"
-
-      - name: Build LV2
-        run: |
-          xvfb-run cmake --build build --target "${{ matrix.plugin }}_LV2"
-
-      - name: Build Standalone
-        run: |
-          xvfb-run cmake --build build --target "${{ matrix.plugin }}_Standalone"
+      # Builds every format the plugin declares (not all plugins have LV2). xvfb: the LV2 manifest
+      # generator and WebView plugins need a display after linking.
+      - name: Build all formats
+        run: xvfb-run -a cmake --build build --target "${{ matrix.plugin }}_All" -j 4
 
       - name: Upload Build Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: linux-${{ matrix.plugin }}-pr
           path: |
-            build/**/Release/VST3/
-            build/**/Release/LV2/
-            build/**/Release/Standalone/${{ matrix.plugin }}
+            build/plugins/${{ matrix.plugin }}/${{ matrix.plugin }}_artefacts/Release/
           retention-days: 7
 
   # ============================================
