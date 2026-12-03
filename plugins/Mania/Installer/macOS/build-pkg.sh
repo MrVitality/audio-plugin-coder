@@ -23,12 +23,16 @@ component () {   # id, bundle path inside ART, install folder, scripts folder or
     pkgbuild --analyze --root "$root" "$plist"
     # Always install where we say (never "relocate" onto another copy the user moved), and allow
     # installing an older test build over a newer one.
-    local i=0
+    # pkgbuild leaves some keys out for plug-in bundles, so delete-then-add rather than Set.
+    local i=0 key
     while /usr/libexec/PlistBuddy -c "Print :$i" "$plist" >/dev/null 2>&1; do
-        /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" "$plist"
-        /usr/libexec/PlistBuddy -c "Set :$i:BundleIsVersionChecked false" "$plist"
+        for key in BundleIsRelocatable BundleIsVersionChecked; do
+            /usr/libexec/PlistBuddy -c "Delete :$i:$key" "$plist" >/dev/null 2>&1 || true
+            /usr/libexec/PlistBuddy -c "Add :$i:$key bool false" "$plist"
+        done
         i=$((i + 1))
     done
+    plutil -p "$plist"
     local args=(--root "$root" --component-plist "$plist" --install-location /
                 --identifier "com.manixentertainment.mania.$id" --version "$VER")
     if [ -n "$scripts" ]; then
