@@ -25,6 +25,7 @@ Lane index `N` runs from 1 to 9: KICK, BASS, HATS, CLAP, PERC1, PERC2, TOPS, LEA
 | `limiter_on` | Safety Limiter | Bool | off / on | on | - |
 | `fill_every` | Fill Every | Choice | Off, 4 bars, 8 bars | Off | - |
 | `fill_style` | Fill Style | Choice | Swap, Drop, Roll | Swap | - |
+| `energy` | Energy | Float | 0.0 to 100.0 | 100.0 | % |
 
 ### Per lane (×9, `N` = 1-9)
 
@@ -37,8 +38,11 @@ Lane index `N` runs from 1 to 9: KICK, BASS, HATS, CLAP, PERC1, PERC2, TOPS, LEA
 | `lane{N}_solo` | Lane Solo | Bool | off / on | off | - |
 | `lane{N}_lock` | Lane Lock | Bool | off / on | off | - |
 | `lane{N}_swing` | Lane Swing | Float | 0.0 to 100.0 | 0.0 | % |
+| `lane{N}_chop` | Chop | Float | 0.0 to 100.0 | 0.0 | % |
+| `lane{N}_verb` | Reverb Send | Float | 0.0 to 100.0 | 0.0 | % |
+| `lane{N}_delay` | Delay Send | Float | 0.0 to 100.0 | 0.0 | % |
 
-That makes 9 + (7 × 9) = **72 parameters**. The VST3 adds a bypass parameter, and MIDI-CC parameter emulation is turned off.
+That makes 10 + (10 × 9) = **100 parameters**. The VST3 adds a bypass parameter, and MIDI-CC parameter emulation is turned off.
 
 **Parameter notes**
 - `transients` sets the gate hold per hit: S ≈ 60 ms, M ≈ 120 ms, L ≈ 220 ms. `trim` scales it between 0.5× and 1.5×.
@@ -61,6 +65,9 @@ That makes 9 + (7 × 9) = **72 parameters**. The VST3 adds a bypass parameter, a
 | `cropLengthBars` | Int | 1, 2, 4, 8 | the loop's full length |
 | `nudgeSteps` | Int | -15 to +15 (1/16 notes, wraps) | 0 |
 | `alt` | String (pool id) | Drum lanes: the alternate loop FILL "Swap" plays (picked at SPIN) | empty |
+| `rev` | Bool | REVERSE: the rendered loop plays backwards | off |
+| `oct` | Int | -1, 0, +1 (octaves, on top of KEY) | 0 |
+| `out` | Bool | OWN OUT: the lane plays on output bus `Lane N` when the host enables it | off |
 
 ### Global
 
@@ -70,6 +77,8 @@ That makes 9 + (7 × 9) = **72 parameters**. The VST3 adds a bypass parameter, a
 | `pool` | List of LoopInfo | Cached analysis (see below) |
 | `seed` | uint64 | Random per session, advances with each spin |
 | `sessionName` | String | Names the exports sub-folder |
+| `slots` | 4 × groove | Slots A-D: each lane's type, loop, crop, nudge, alt, rev, oct |
+| `history` | Up to 32 grooves | SPIN history (not saved; per plugin instance) |
 
 ### LoopInfo (cached analysis per file)
 
@@ -179,3 +188,58 @@ When `key_on` is on, for each lane picked by SPIN or re-spin:
 | C3-G#3 (60-68) | Re-spin lanes 1-9 |
 
 Notes are queued on the audio thread and handled on the message thread at 50 Hz. Loop changes still land on the next bar line.
+
+## G. v0.2 additions
+
+**Groove slots A-D / SPIN history**
+- A slot stores each lane's type, loop, crop, nudge, alternate, reverse and octave. Mixer settings are not stored.
+- Recall is one undoable step. Slots are saved with the session.
+- Every SPIN, SPIN DRUMS / MUSIC and lane re-spin adds an entry to the history (32 max). Back / forward recall an entry.
+  A new spin after going back drops the entries ahead of it.
+
+**Lane arrows** step through the lane's SPIN candidates (same type, KEY rule, bans removed), sorted by name, wrapping.
+
+**REVERSE / OCTAVE**: rendered into the loop (Signalsmith shift = KEY semitones + 12 × oct, then the buffer is reversed).
+Both are part of the render cache key, the export name hash and the slots.
+
+**CHOP** (`lane{N}_chop`): per 16th, a hash of (lane seed, step mod 32) decides whether that 16th plays another
+16th of the loop instead. `chop` is the probability. The pattern repeats every 2 bars. Chopped steps get 2 ms edge fades. Exports include it.
+
+**ENERGY** (`energy`): each lane has a threshold from its type rank
+(KICK 0, BASS 1, CLAP 2, HATS 3, PERC 4, LEAD 5, TOPS 6, VOCAL 7; +0.5 per earlier lane of the same type; × 11).
+Below the threshold the lane fades over 6 % of ENERGY. KICK always plays. DRAG MIX includes ENERGY; single-lane drags don't.
+
+**Sends** (`lane{N}_verb`, `lane{N}_delay`), post fader / pan / ENERGY, into one shared FX pair returned to the main mix:
+- Reverb: room 0.78, damping 0.45, wet 0.30.
+- Delay: ping-pong, 0.75 beat, feedback 0.45, 4.5 kHz low-pass.
+- The FX run while any send is up and for an 8 s tail after.
+
+**Multi-out**: 9 extra stereo output buses `Lane 1` - `Lane 9`, disabled by default. A lane goes to its own bus only when
+OWN OUT is on *and* the host has enabled that bus. Otherwise it stays in the main mix. Sends still return to the main mix.
+
+**Performance FX** (main mix, after sends, before master + limiter). Held, momentary, 10 ms fade in/out:
+
+| Pad | Key | MIDI | Effect |
+| :--- | :--- | :--- | :--- |
+| Stutter | Q | C4 (72) | repeats the last 16th |
+| Reverse | W | C#4 (73) | plays backwards from the press point |
+| Filter | E | D4 (74) | low-pass sweep from 18 kHz to 220 Hz over 2 beats |
+| Tape stop | R | D#4 (75) | slows to a stop over 1.5 beats |
+
+MIDI notes 72-75 act on note-on / note-off directly on the audio thread. If several are held, the last pressed wins.
+
+**PREVIEW**: while the host transport is stopped, Mania plays on its own clock at the host tempo, from bar 1 each time.
+
+**LIMIT**: a custom peak limiter (instant attack, 80 ms release, ceiling −0.3 dBFS, no make-up gain).
+It replaced `juce::dsp::Limiter`, which added about +6 dB of make-up gain and clipped at 0 dBFS.
+
+**Key detection**: runs when the file name gives no key, on BASS / LEAD and on non-drum user loops (first 12 s).
+- Chroma from 50 Hz to 2 kHz, matched against Krumhansl-Kessler major/minor profiles.
+- Accepted when correlation ≥ 0.55 and it beats the best key outside the relative pair by ≥ 0.04.
+- The UI marks a detected key with `~`.
+
+**Build around my loop**: the chosen file is added as a one-file user pack and placed on the first unlocked lane of its type
+(else lane 8, retyped). It is locked, and KEY is set from its key when one is known. The other unlocked lanes spin.
+
+**DRAG MIX**: one stereo WAV of the audible lanes (with ENERGY), tiled to the longest crop, × 0.5 headroom × master.
+It is normalised down only if it would peak above −0.2 dBFS. File name: `MIX_<bpm>_<key>_<hash>.wav`.

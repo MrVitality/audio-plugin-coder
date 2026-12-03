@@ -36,7 +36,7 @@ juce_add_plugin(Mania
     FORMATS ${MANIA_FORMATS}
     PRODUCT_NAME "Mania"
     BUNDLE_ID com.manixentertainment.mania
-    VERSION 0.1.0
+    VERSION 0.2.0
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE

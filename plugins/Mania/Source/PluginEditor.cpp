@@ -85,9 +85,9 @@ ManiaAudioProcessorEditor::ManiaAudioProcessorEditor (ManiaAudioProcessor& p)
         comboAttachments.push_back (std::make_unique<juce::WebComboBoxParameterAttachment> (
             param (cIds[(int) i]), *comboRelays[i], um));
 
-    // Resizable 900x600 .. 1600x1040, aspect locked; the web UI scales itself to fit.
+    // Resizable 992x576 .. 1736x1008 (0.8x .. 1.4x), aspect locked; the web UI scales itself to fit.
     setResizable (true, true);
-    setResizeLimits (900, 600, 1600, 1040);
+    setResizeLimits (992, 576, 1736, 1008);
     if (auto* c = getConstrainer())
         c->setFixedAspectRatio ((double) designWidth / (double) designHeight);
     setSize (designWidth, designHeight);

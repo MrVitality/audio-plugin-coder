@@ -20,7 +20,7 @@ public:
     void paint (juce::Graphics&) override;
     void resized() override;
 
-    static constexpr int designWidth  = 1100;
+    static constexpr int designWidth  = 1240;
     static constexpr int designHeight = 720;
 
 private:

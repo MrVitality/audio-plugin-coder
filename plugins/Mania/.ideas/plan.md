@@ -139,6 +139,16 @@ Phases 4.1-4.8 are implemented. The checks done on Linux: ManiaTests (26 groups)
 Still open, on Windows: Ableton Live 12 checks (especially DRAG from WebView2 into Live), and pluginval.
 The plan's "Linux LV2 for CI" was not built; Linux builds are VST3 + Standalone.
 
+## Status (2026-12-03): v0.2
+
+The research round added: groove slots and SPIN history, lane arrows, REVERSE / OCTAVE, PREVIEW, DRAG MIX, ENERGY,
+multi-out, performance FX, CHOP, sends, key detection, Build around my loop, a banned-loops list, and shaped waveforms.
+Two v0.1 bugs were found and fixed: the LIMIT make-up gain / clipping, and zip loops rendering silent.
+ManiaTests has 49 groups, and the host test covers MIDI FX, LIMIT and ENERGY.
+macOS: universal VST3 / AU / Standalone test builds come from `.github/workflows/mania-macos.yml` (ad-hoc signed).
+Notarisation needs an Apple Developer ID.
+Still open: Live 12 on Windows (DRAG, OWN OUT routing), a first macOS CI run, and pluginval.
+
 ## Build note
 
 Repo protocol: Windows builds go through `.\scripts\build-and-install.ps1 -PluginName Mania` only.

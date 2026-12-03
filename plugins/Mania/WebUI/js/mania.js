@@ -2,13 +2,13 @@
    Mania UI (production). Built from Design/v1-test.html (approved v1).
 
    PLUGIN mode  (window.__JUCE__ injected by JUCE):
-     - 61 parameters bind to WebSliderRelay / WebToggleButtonRelay / WebComboBoxRelay
+     - 100 parameters bind to WebSliderRelay / WebToggleButtonRelay / WebComboBoxRelay
        (element ids == parameter ids, see .ideas/parameter-spec.md)
      - actions call native functions; engine state arrives as backend events:
-         "hostInfo" {bpm, ppq, playing, canUndo, canRedo}           (30 Hz)
-         "session"  {packs, loops, status}                          (on change)
-         "lanes"    [{type, loop:{name, path, bpm, bars, keyText, retuneText, peaks[]}|null,
-                      cropStart, cropLen, nudge}] x9               (on change)
+         "hostInfo" {bpm, ppq, playing, canUndo, canRedo, preview, previewing, fx}   (30 Hz)
+         "session"  {packs, loops, status, scanning, banned, slots[4], historyPos, historyLen}
+         "lanes"    [{type, loop:{name, path, bpm, bars, keyText, keyHeard, user, retuneText, rating, alt,
+                      peaks[], onsets[], seconds}|null, cropStart, cropLen, nudge, rev, oct, out, gated}] x9
          "meters"   {lanes:[{level, play}] x9, master:[l, r]}       (30 Hz)
          "toast"    {html}
    PREVIEW mode (plain browser over http): simulated engine, same UI.
@@ -16,13 +16,17 @@
 import * as Juce from "./juce/index.js";
 
 const IS_PLUGIN = window.__MANIA_HOST__ === true;
+const IS_MAC = /Mac|iPhone|iPad/.test(navigator.platform || "") || /Macintosh/.test(navigator.userAgent || "");
+const FILE_APP = IS_MAC ? "Finder" : "Explorer", MOD_KEY = IS_MAC ? "Cmd" : "Ctrl";
+const EXPORTS = IS_MAC ? "Music/Mania/Exports" : "Music\\Mania\\Exports";
 const $ = (s, r = document) => r.querySelector(s);
 const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls) e.className = cls; if (html != null) e.innerHTML = html; return e; };
 
 /* ---------- fit-to-window scaling (window aspect is locked by the editor) ---------- */
 const UI = $("#plugin-ui"); let SCALE = 1;
+const DESIGN_W = 1240, DESIGN_H = 720;
 function fit() {
-  SCALE = Math.min(innerWidth / 1100, innerHeight / 720);
+  SCALE = Math.min(innerWidth / DESIGN_W, innerHeight / DESIGN_H);
   UI.style.transform = `scale(${SCALE})`;
   lanes.forEach(l => l.sizeCanvas());
 }
@@ -50,7 +54,7 @@ function keyDistance(loop, root, minor) {
 
 /* ---------- session view-model ---------- */
 const session = { packs: 0, loops: 0, status: "", bpm: 126, playing: false, canUndo: false, canRedo: false,
-  meters: null };
+  meters: null, slots: [false, false, false, false], historyPos: 0, historyLen: 0, preview: false, previewing: false, fx: "" };
 
 /* =====================================================================
    PARAMETERS
@@ -68,10 +72,14 @@ defSlider("master_vol", -60, 6, 0, fmtDb); defSlider("trim", 0, 100, 50, v => Ma
 defToggle("key_on", 1); defToggle("limiter_on", 1);
 defChoice("key_root", 9, 12); defChoice("key_scale", 0, 2); defChoice("transients", 0, 4);
 defChoice("fill_every", 0, 3); defChoice("fill_style", 0, 3);
+defSlider("energy", 0, 100, 100, v => Math.round(v) + "%");
 for (let n = 1; n <= 9; n++) {
   defSlider(`lane${n}_vol`, -60, 6, 0, fmtDb); defSlider(`lane${n}_pan`, -1, 1, 0, fmtPan); defSlider(`lane${n}_filter`, -1, 1, 0, fmtFilter);
   defToggle(`lane${n}_mute`, 0); defToggle(`lane${n}_solo`, 0); defToggle(`lane${n}_lock`, 0);
   defSlider(`lane${n}_swing`, 0, 100, 0, v => Math.round(v) + "%");
+  defSlider(`lane${n}_chop`, 0, 100, 0, v => Math.round(v) + "%");
+  defSlider(`lane${n}_verb`, 0, 100, 0, v => Math.round(v) + "%");
+  defSlider(`lane${n}_delay`, 0, 100, 0, v => Math.round(v) + "%");
 }
 
 /** Set a parameter locally; push it to JUCE unless the change came from JUCE. */
@@ -128,13 +136,15 @@ function onBackend(event, fn) { if (IS_PLUGIN) window.__JUCE__.backend.addEventL
    ===================================================================== */
 const undoStack = [], redoStack = [];
 const snapshot = () => JSON.stringify({ p: Object.fromEntries(Object.entries(P).map(([k, o]) => [k, o.v])),
-  lanes: lanes.map(l => ({ type: l.type, loop: l.loop ? l.loop.id : 0, semis: l.semis, cropStart: l.cropStart, cropLen: l.cropLen, nudge: l.nudge })) });
+  lanes: lanes.map(l => ({ type: l.type, loop: l.loop ? l.loop.id : 0, semis: l.semis, cropStart: l.cropStart, cropLen: l.cropLen, nudge: l.nudge,
+    rev: l.rev, oct: l.oct, out: l.out })) });
 function remember() { if (IS_PLUGIN) return; undoStack.push(snapshot()); if (undoStack.length > 200) undoStack.shift(); redoStack.length = 0; refreshUndo(); }
 function restore(s) {
   const o = JSON.parse(s);
   Object.entries(o.p).forEach(([k, v]) => setParam(k, v, true));
   o.lanes.forEach((ls, i) => { const l = lanes[i]; l.type = ls.type; l.loop = pool.find(p => p.id === ls.loop) || null;
-    l.semis = ls.semis; l.cropStart = ls.cropStart; l.cropLen = ls.cropLen; l.nudge = ls.nudge; l.refresh(); });
+    l.semis = ls.semis; l.cropStart = ls.cropStart; l.cropLen = ls.cropLen; l.nudge = ls.nudge;
+    l.rev = !!ls.rev; l.oct = ls.oct | 0; l.out = !!ls.out; l.refresh(); });
   refreshAll();
 }
 function undo() { if (IS_PLUGIN) return native("undo"); if (!undoStack.length) return; redoStack.push(snapshot()); restore(undoStack.pop()); refreshUndo(); }
@@ -237,6 +247,7 @@ function buildPool() {
         String(i + 1).padStart(2, "0")].filter(Boolean).join("_") + ".wav";
       pool.push({ id: ++n, type: t, pack: pi, path: `${PACKS[pi]}\\${name}`, name, bpm, bars, tonal, pc, minor,
         tunedPerc: t === "PERC" && tonal, events: makeEvents(t, bars) });
+      const lp = pool[pool.length - 1]; lp.onsets = lp.events.map(e => e.s / (bars * 16)); lp.seconds = bars * 240 / bpm;
     }
   }));
   session.packs = PACKS.length; session.loops = pool.length;
@@ -264,6 +275,8 @@ function makeEvents(type, bars) {
    ===================================================================== */
 const DICE = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18"/><circle cx="8.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.2" fill="currentColor"/><circle cx="15.5" cy="8.5" r="1.2" fill="currentColor"/><circle cx="8.5" cy="15.5" r="1.2" fill="currentColor"/></svg>`;
 const CHEV = `<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2 4l4 4 4-4"/></svg>`;
+const ARROW_L = `<svg viewBox="0 0 10 10" fill="currentColor"><path d="M7 1 2 5l5 4z"/></svg>`;
+const ARROW_R = `<svg viewBox="0 0 10 10" fill="currentColor"><path d="M3 1l5 4-5 4z"/></svg>`;
 const GRIP = `<svg class="grip" viewBox="0 0 16 10" fill="currentColor"><circle cx="3" cy="2.5" r="1.3"/><circle cx="8" cy="2.5" r="1.3"/><circle cx="13" cy="2.5" r="1.3"/><circle cx="3" cy="7.5" r="1.3"/><circle cx="8" cy="7.5" r="1.3"/><circle cx="13" cy="7.5" r="1.3"/></svg>`;
 const lanes = [];
 let openDrawer = null;
@@ -271,6 +284,7 @@ let openDrawer = null;
 class Lane {
   constructor(n) {
     this.n = n; this.type = LANE_DEFAULT[n - 1]; this.loop = null; this.semis = 0;
+    this.rev = false; this.oct = 0; this.out = false; this.hostGated = null;
     this.cropStart = 0; this.cropLen = 0; this.nudge = 0; this.level = 0; this.peak = 0; this.peakT = 0; this.play = null;
     const row = this.row = el("div", "lane"); row.id = `lane${n}`;
     row.innerHTML = `<div class="idx">${n}</div>
@@ -278,12 +292,12 @@ class Lane {
       <div class="wavewrap"><canvas></canvas></div>
       <div class="ctrls">
         <button class="btn lock" id="lane${n}_lock">Lock</button>
-        <button class="btn icon dice" id="lane${n}_respin" title="Re-spin this lane (${n})">${DICE}</button>
+        <button class="btn icon arrow" data-step="-1" title="Previous loop of this type">${ARROW_L}</button><button class="btn icon dice" id="lane${n}_respin" title="Re-spin this lane (${n})">${DICE}</button><button class="btn icon arrow" data-step="1" title="Next loop of this type">${ARROW_R}</button>
         <button class="btn ms" id="lane${n}_mute">M</button>
         <button class="btn ms solo" id="lane${n}_solo">S</button>
         <span class="kvol"></span><span class="kflt"></span>
         <div class="meter"><i></i><em></em></div>
-        <button class="chev" title="Pan \u00b7 crop \u00b7 nudge">${CHEV}</button>
+        <button class="chev" title="Pan, swing, chop, sends, octave, reverse, own out, crop, nudge">${CHEV}</button>
         <div class="drag" id="lane${n}_drag" title="Drag this loop into your DAW">${GRIP}DRAG<svg class="ring" viewBox="0 0 54 40" preserveAspectRatio="none"><rect x="0.5" y="0.5" width="53" height="39" fill="none" stroke="#AA5AF7" stroke-width="1" pathLength="100" stroke-dasharray="0 100"/></svg></div>
       </div>`;
     $("#lanes").appendChild(row);
@@ -295,13 +309,14 @@ class Lane {
     toggle($(`#lane${n}_solo`, row), `lane${n}_solo`);
     on(`lane${n}_lock`, v => row.classList.toggle("locked", !!v));
     $(`#lane${n}_respin`, row).addEventListener("click", () => actions.respin(this));
+    row.querySelectorAll(".arrow").forEach(b => b.addEventListener("click", () => actions.step(this, +b.dataset.step)));
     $(".ltype", row).addEventListener("click", e => { e.stopPropagation(); this.typeMenu(); });
     $(".chev", row).addEventListener("click", e => { e.stopPropagation(); toggleDrawer(this); });
     this.dragEl = $(`#lane${n}_drag`, row); setupDrag(this.dragEl, () => [this]);
     this.cropDrag();
     this.refresh();
   }
-  get gated() { return P.transients.v > 0 && !NEVER_GATE.has(this.type); }
+  get gated() { return P.transients.v > 0 && (this.hostGated != null ? this.hostGated : !NEVER_GATE.has(this.type)); }
 
   /* ---- preview engine ---- */
   candidates() {
@@ -355,7 +370,13 @@ class Lane {
       b.appendChild(el("span", "badge", `${l.bpm}`));
       b.appendChild(el("span", "badge", l.bars + (l.bars > 1 ? " bars" : " bar")));
       const k = this.keyText(), rt = this.retuneText();
-      if (k) b.appendChild(el("span", "badge", rt ? `${k} <span class="to">\u2192 ${rt}</span>` : k));
+      if (k) { const kb = el("span", "badge" + (l.keyHeard ? " heard" : ""), (l.keyHeard ? "~" : "") + (rt ? `${k} <span class="to">\u2192 ${rt}</span>` : k));
+        if (l.keyHeard) kb.title = "Key heard in the audio (the file name has none)"; b.appendChild(kb); }
+      if (l.user) b.appendChild(el("span", "badge mod", "Yours"));
+      const mods = [this.rev && "Rev", this.oct && (this.oct > 0 ? "+" : "\u2212") + "8va", this.out && "Out"].filter(Boolean);
+      if (mods.length) { const mb = el("span", "badge mod", mods.join(" \u00b7 "));
+        mb.title = [this.rev && "Reversed", this.oct && (this.oct > 0 ? "Up" : "Down") + " an octave", this.out && "Own output: Lane " + this.n].filter(Boolean).join(", ");
+        b.insertBefore(mb, b.children[2] || null); }
     }
     let empty = $(".empty", this.wrap);
     const msg = this.missing ? "This lane's loop is missing (pack moved or renamed). Add the pack again or spin."
@@ -374,7 +395,7 @@ class Lane {
         { label: this.rating() === "fav" ? "\u2605 Favourite (on)" : "\u2606 Favourite", hint: "SPIN picks it more", act: () => actions.setFavourite(this, this.rating() !== "fav") },
         { label: "Ban this loop", hint: "SPIN skips it", act: () => actions.banLoop(this) }] : []),
       { label: "Clear all bans", hint: session.banned ? String(session.banned) : null, act: () => actions.clearBans() },
-      "-", { label: "Show in Explorer", act: () => actions.reveal(this) },
+      "-", { label: `Show in ${FILE_APP}`, act: () => actions.reveal(this) },
       { label: "Open exports folder", act: () => actions.revealExports() }]);
   }
   sizeCanvas() {
@@ -394,18 +415,58 @@ class Lane {
     }
     return a;
   }
+  swingAmt() { return Math.max(0, Math.min(1, P[`lane${this.n}_swing`].v / 100)) / 3; }
+  /** Host-time 16th -> [source 16th, gain]: the same mapping as LanePlayer::applySwing. */
+  static swingMap(x, d) {
+    if (d <= 0) return [x, 1];
+    const e = Math.floor(x / 2) * 2, t = x - e;
+    if (t < 1) return [x, 1];
+    if (t < 1 + d) return [e + 1, 0];
+    return [e + 1 + (t - 1 - d), 1];
+  }
+  /** Source 16th -> host-time 16th (for the playhead). */
+  static swingInv(s, d) {
+    if (d <= 0) return s;
+    const e = Math.floor(s / 2) * 2, t = s - e;
+    return t < 1 ? s : Math.min(e + 1.999, e + 1 + d + (t - 1));
+  }
+  /** TRANSIENTS gate at a source position (fraction of the loop), from the rendered loop's onsets. */
+  gateAt(f) {
+    const l = this.loop; if (!this.gated || !l.onsets || !l.onsets.length || !l.seconds) return 1;
+    const hold = [0, .06, .12, .22][P.transients.v] * (0.5 + P.trim.v / 100) / l.seconds, rel = .005 / l.seconds;
+    let last = -1; for (const o of l.onsets) { if (o <= f) last = o; else break; }
+    const since = last < 0 ? f + 1 - l.onsets[l.onsets.length - 1] : f - last;
+    return since < hold ? 1 : since < hold + rel ? 1 - (since - hold) / rel : 0;
+  }
   peaks(cols) {
-    const l = this.loop, steps = l.bars * 16, nudge = this.nudge;
-    const key = [l.id || l.name, l.rev || "", cols, nudge, this.gated ? P.transients.v + ":" + P.trim.v : 0, l.peaks ? l.peaks.length : 0].join("|");
+    const l = this.loop, steps = l.bars * 16, nudge = this.nudge, d = this.swingAmt();
+    const key = [l.id || l.name, l.rev || "", cols, nudge, d.toFixed(3), this.gated ? P.transients.v + ":" + P.trim.v : 0, l.peaks ? l.peaks.length : 0].join("|");
     if (this._pk === key) return this._peaks;
     this._pk = key; const out = new Float32Array(cols);
-    if (l.peaks && l.peaks.length) { // plugin: peaks from the rendered buffer (already gated/nudged in C++)
-      for (let i = 0; i < cols; i++) out[i] = l.peaks[Math.min(l.peaks.length - 1, Math.floor(i / cols * l.peaks.length))];
+    const wrap = x => ((x % steps) + steps) % steps;
+    // Columns are host time across the loop: swing moves the off-beat 16ths, nudge shifts the audio.
+    const srcAt = x => { const [src, g] = Lane.swingMap(x, d); return [wrap(src - nudge), g]; };
+    if (l.peaks && l.peaks.length) {  // plugin: peaks of the rendered loop (tempo, key, reverse, octave)
+      const n = l.peaks.length;
+      for (let i = 0; i < cols; i++) {
+        let a = 0;
+        for (let k = 0; k < 3; k++) { const [src, g] = srcAt((i + k / 3) / cols * steps); if (!g) continue;
+          const f = src / steps; a = Math.max(a, l.peaks[Math.min(n - 1, Math.floor(f * n))] * this.gateAt(f)); }
+        out[i] = a;
+      }
     } else if (l.events) {
-      for (let i = 0; i < cols; i++) { const stepX = (i / cols * steps - nudge + steps * 4) % steps;
-        let a = 0; for (let k = 0; k < 3; k++) a = Math.max(a, this.ampAt(stepX + k * steps / cols / 3)); out[i] = a; }
+      for (let i = 0; i < cols; i++) {
+        let a = 0;
+        for (let k = 0; k < 3; k++) { const [src, g] = srcAt((i + k / 3) / cols * steps); if (g) a = Math.max(a, this.ampAt(src)); }
+        out[i] = a;
+      }
     }
     return (this._peaks = out);
+  }
+  /** Plugin playhead (source fraction) -> display fraction. */
+  displayPlay(p) {
+    const steps = this.loop.bars * 16, s = (p * steps + this.nudge + steps * 4) % steps;
+    return Lane.swingInv(s, this.swingAmt()) / steps;
   }
   draw(play) {
     const c = this.ctx, W = this.cv.width, H = this.cv.height, l = this.loop;
@@ -425,6 +486,11 @@ class Lane {
       c.fillStyle = "#AA5AF7"; c.fillRect(i / cols * W, mid - h, W / cols + .6, dpr); c.fillRect(i / cols * W, mid + h - dpr, W / cols + .6, dpr);
     }
     c.globalAlpha = 1;
+    if (this.gated && l.onsets && l.onsets.length) {   // TRANSIENTS: mark each hit the gate opens on
+      const steps = bars * 16, d = this.swingAmt(); c.fillStyle = "#828997";
+      for (const o of l.onsets) { const x = (Lane.swingInv(((o * steps + this.nudge) % steps + steps) % steps, d) / steps) * W;
+        c.fillRect(x - dpr * .5, 0, dpr, 3 * dpr); }
+    }
     if (this.cropLen < bars) { c.fillStyle = "#FAFAFA"; [cs, ce].forEach(b => c.fillRect(Math.round(b / bars * W) - dpr, 0, 2 * dpr, H)); }
     if (play != null) {
       const x = play * W; c.shadowColor = "rgba(147,51,234,0.9)"; c.shadowBlur = 10 * dpr;
@@ -454,28 +520,35 @@ class Lane {
   }
 }
 
-/* ---------- drawer (pan \u00b7 crop \u00b7 nudge) ---------- */
+/* ---------- drawer: two rows (sound / loop) ---------- */
 const DRAWER = el("div", "drawer"); DRAWER.innerHTML = `
-  <div class="grp"><span class="lbl">Pan</span><span class="kpan"></span></div>
-  <div class="grp"><span class="lbl">Swing</span><span class="kswing"></span></div>
-  <div class="grp"><span class="lbl">Crop start</span><div class="stepper"><button class="btn" data-a="cs-">\u2212</button><span id="d_cs"></span><button class="btn" data-a="cs+">+</button></div></div>
-  <div class="grp"><span class="lbl">Length</span><div class="seg" id="d_len"></div></div>
-  <div class="grp"><span class="lbl">Nudge</span><div class="stepper"><button class="btn" data-a="n-">\u2212</button><span id="d_nudge"></span><button class="btn" data-a="n+">+</button></div></div>
-  <div class="spacer"></div><button class="btn" data-a="reveal">Show in Explorer</button>`;
-const panKnobs = {};
+  <div class="row">
+    <div class="grp"><span class="lbl">Pan</span><span class="dk" data-k="pan" data-bi="1"></span></div>
+    <div class="grp" title="Pushes off-beat 16ths later (100% = triplet shuffle)"><span class="lbl">Swing</span><span class="dk" data-k="swing"></span></div>
+    <div class="grp" title="Re-orders 16ths into a repeating 2-bar pattern"><span class="lbl">Chop</span><span class="dk" data-k="chop"></span></div>
+    <div class="grp" title="Send to the shared reverb"><span class="lbl">Verb</span><span class="dk" data-k="verb"></span></div>
+    <div class="grp" title="Send to the shared dotted-8th ping-pong delay"><span class="lbl">Delay</span><span class="dk" data-k="delay"></span></div>
+    <div class="grp"><span class="lbl">Octave</span><div class="seg" id="d_oct"><button class="btn" data-o="-1">\u22121</button><button class="btn" data-o="0">0</button><button class="btn" data-o="1">+1</button></div></div>
+    <div class="grp"><button class="btn tg" id="d_rev" title="Play the loop backwards (stays in time)">Rev</button>
+      <button class="btn tg" id="d_out" title="Send this lane to its own output (in Live: a new audio track, Audio From Mania, Lane N)">Own out</button></div>
+  </div>
+  <div class="row">
+    <div class="grp"><span class="lbl">Crop start</span><div class="stepper"><button class="btn" data-a="cs-">\u2212</button><span id="d_cs"></span><button class="btn" data-a="cs+">+</button></div></div>
+    <div class="grp"><span class="lbl">Length</span><div class="seg" id="d_len"></div></div>
+    <div class="grp"><span class="lbl">Nudge</span><div class="stepper"><button class="btn" data-a="n-">\u2212</button><span id="d_nudge"></span><button class="btn" data-a="n+">+</button></div></div>
+    <div class="spacer"></div><button class="btn" data-a="reveal">Show in ${FILE_APP}</button>
+  </div>`;
+const drawerKnobs = {};
 function toggleDrawer(lane) {
   lanes.forEach(l => l.row.classList.remove("open"));
   if (openDrawer === lane) { openDrawer = null; DRAWER.classList.remove("show"); return; }
   openDrawer = lane; lane.row.classList.add("open");
-  DRAWER.style.top = lane.n === 9 ? (lane.row.offsetTop - 46 + 1) + "px" : (lane.row.offsetTop + lane.row.offsetHeight - 1) + "px";
-  const kp = $(".kpan", DRAWER); kp.innerHTML = "";
-  const id = `lane${lane.n}_pan`;
-  if (!panKnobs[id]) panKnobs[id] = knob(el("span"), id, { size: 26, bipolar: true });
-  kp.appendChild(panKnobs[id]);
-  const ks = $(".kswing", DRAWER); ks.innerHTML = "";
-  const sid = `lane${lane.n}_swing`;
-  if (!panKnobs[sid]) panKnobs[sid] = knob(el("span"), sid, { size: 26 });
-  ks.appendChild(panKnobs[sid]);
+  DRAWER.style.top = lane.n >= 8 ? (lane.row.offsetTop - 92 + 1) + "px" : (lane.row.offsetTop + lane.row.offsetHeight - 1) + "px";
+  DRAWER.querySelectorAll(".dk").forEach(h => {
+    const id = `lane${lane.n}_${h.dataset.k}`; h.innerHTML = "";
+    if (!drawerKnobs[id]) drawerKnobs[id] = knob(el("span"), id, { size: 26, bipolar: !!h.dataset.bi });
+    h.appendChild(drawerKnobs[id]);
+  });
   fillDrawer(lane); DRAWER.classList.add("show");
 }
 function fillDrawer(l) {
@@ -486,9 +559,15 @@ function fillDrawer(l) {
   [1, 2, 4, 8].forEach(x => { const b = el("button", "btn" + (x === l.cropLen ? " on" : ""), x); b.disabled = x > bars;
     b.addEventListener("click", () => { remember(); l.cropLen = x; l.cropStart = Math.min(l.cropStart, bars - x); l.draw(); fillDrawer(l); actions.commitCrop(l); });
     seg.appendChild(b); });
+  $("#d_oct").querySelectorAll(".btn").forEach(b => b.classList.toggle("on", +b.dataset.o === l.oct));
+  $("#d_rev").classList.toggle("on", l.rev); $("#d_out").classList.toggle("on", l.out);
 }
 DRAWER.addEventListener("click", e => {
-  const a = e.target.closest("[data-a]"); if (!a || !openDrawer) return; const l = openDrawer, bars = l.loop ? l.loop.bars : 1;
+  if (!openDrawer) return; const l = openDrawer;
+  const o = e.target.closest("[data-o]"); if (o) { if (+o.dataset.o !== l.oct) actions.setOctave(l, +o.dataset.o); return; }
+  if (e.target.closest("#d_rev")) return actions.setReverse(l, !l.rev);
+  if (e.target.closest("#d_out")) return actions.setOwnOut(l, !l.out);
+  const a = e.target.closest("[data-a]"); if (!a) return; const bars = l.loop ? l.loop.bars : 1;
   const act = a.dataset.a;
   if (act === "reveal") return actions.reveal(l);
   remember();
@@ -501,17 +580,17 @@ DRAWER.addEventListener("click", e => {
 });
 
 /* ---------- DRAG (pre-render on hover, OS drag on pointer-down) ---------- */
-function setupDrag(node, getLanes) {
+function setupDrag(node, getLanes, mix = false) {
   const ring = $(".ring rect", node); let ready = false, raf;
   node.addEventListener("pointerenter", () => {
-    actions.prepareDrag(getLanes());
+    if (mix) actions.prepareMix(); else actions.prepareDrag(getLanes());
     if (ready || !ring) return; const t0 = performance.now();
     const step = t => { const p = Math.min(1, (t - t0) / 350); ring.setAttribute("stroke-dasharray", `${p * 100} 100`);
       if (p < 1) raf = requestAnimationFrame(step); else ready = true; };
     raf = requestAnimationFrame(step);
   });
   node.addEventListener("pointerleave", () => { cancelAnimationFrame(raf); if (!ready && ring) ring.setAttribute("stroke-dasharray", "0 100"); });
-  node.addEventListener("pointerdown", e => { e.preventDefault(); actions.startDrag(getLanes()); });
+  node.addEventListener("pointerdown", e => { e.preventDefault(); if (mix) actions.startDragMix(); else actions.startDrag(getLanes()); });
 }
 
 /* =====================================================================
@@ -538,13 +617,58 @@ const actions = IS_PLUGIN ? {
   saveSession: () => native("saveSession"),
   prepareDrag: ls => { if (ls.some(l => l.loop)) native("prepareDrag", laneIdx(ls)); },
   startDrag: ls => native("startDrag", laneIdx(ls)),
+  prepareMix: () => { if (lanes.some(l => l.loop)) native("prepareMix"); },
+  startDragMix: () => native("startDragMix"),
+  step: (l, dir) => native("step", l.n, dir),
+  setReverse: (l, on) => native("setReverse", l.n, on),
+  setOctave: (l, o) => native("setOctave", l.n, o),
+  setOwnOut: (l, on) => native("setOwnOut", l.n, on),
+  slot: (k, what) => native("slot", k, what),
+  history: dir => native("history", dir),
+  setPreview: on => native("setPreview", on),
+  perfFx: (name, held) => native("perfFx", name, held),
+  getBanned: () => native("getBanned"),
+  unban: id => native("unban", id),
+  buildAround: () => native("buildAround"),
 } : {
-  spinAll() { if (!pool.length) return; remember(); lanes.forEach(l => l.previewSpin(false)); pulseSpin(); refreshAll(); },
+  spinAll() { if (!pool.length) return; remember(); lanes.forEach(l => l.previewSpin(false)); pushHistory(); pulseSpin(); refreshAll(); },
   respin(l) { remember(); l.previewSpin(true); refreshAll(); },
   spinGroup(g) {
     if (!pool.length) return; remember();
     lanes.forEach(l => { if ((g === "drums") === DRUM_TYPES.has(l.type)) l.previewSpin(false); });
-    pulseSpin(); refreshAll();
+    pushHistory(); pulseSpin(); refreshAll();
+  },
+  step(l, dir) {
+    const c = l.candidates().sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    if (!c.length) return; remember();
+    const i = l.loop ? c.findIndex(p => p.id === l.loop.id) : -1;
+    l.loop = c[((i < 0 ? (dir > 0 ? -1 : 0) : i) + dir + c.length) % c.length];
+    l.cropStart = 0; l.cropLen = l.loop.bars; l.nudge = 0; l.computeSemis(); l.refresh(); l.flash(); l.fakeRender(); refreshAll();
+  },
+  setReverse(l, on) { remember(); l.rev = on; l.loop && (l.loop.rev = on ? "r" : ""); l._pk = null; l.refresh(); l.fakeRender(); fillDrawer(l); },
+  setOctave(l, o) { remember(); l.oct = o; l.refresh(); l.fakeRender(); fillDrawer(l); },
+  setOwnOut(l, on) { remember(); l.out = on; l.refresh(); fillDrawer(l);
+    if (on) toast(`Lane ${l.n} goes to output <b>Lane ${l.n}</b>. In Live: new audio track, Audio From Mania, Lane ${l.n}.`); },
+  slot(k, what) {
+    const name = "ABCD"[k];
+    if (what === "store") { previewSlots[k] = snapshot(); toast(`Groove stored in slot <b>${name}</b>`); }
+    else if (what === "clear") { previewSlots[k] = null; toast(`Slot <b>${name}</b> cleared`); }
+    else if (previewSlots[k]) { remember(); restore(previewSlots[k]); toast(`Slot <b>${name}</b> recalled`); }
+    session.slots = previewSlots.map(Boolean); refreshAll();
+  },
+  history(dir) {
+    const p = previewHistory.pos + dir; if (p < 0 || p >= previewHistory.list.length) return;
+    remember(); previewHistory.pos = p; session.historyPos = p; restore(previewHistory.list[p]); refreshAll();
+  },
+  setPreview(on) { session.preview = on; refreshAll(); },
+  perfFx(name, held) { session.fx = held ? name : (session.fx === name ? "" : session.fx); refreshFx(); },
+  getBanned() { return Promise.resolve(pool.filter(p => previewRatings[p.id] === "ban").map(p => ({ id: p.id, name: p.name, pack: PACKS[p.pack] }))); },
+  unban(id) { delete previewRatings[id]; toast("Back in the pool"); return actions.getBanned(); },
+  buildAround() { toast("Would open a file chooser: pick your own loop and Mania builds a groove around it"); },
+  prepareMix() {},
+  startDragMix() {
+    if (!lanes.some(l => l.loop)) return toast("Nothing audible to mix yet. Spin first.");
+    toast(`<b>MIX_${session.bpm}_${NOTES[P.key_root.v]}${P.key_scale.v ? "" : "m"}_7c1e.wav</b> (the whole groove) saved to ${EXPORTS}. Drop it on a DAW track.`);
   },
   setFavourite(l, on) { if (on) previewRatings[l.loop.id] = "fav"; else delete previewRatings[l.loop.id]; l.refresh(); },
   banLoop(l) { const name = l.loop.name; previewRatings[l.loop.id] = "ban"; remember(); l.previewSpin(true); refreshAll();
@@ -554,8 +678,8 @@ const actions = IS_PLUGIN ? {
     toast(n ? `Cleared <b>${n}</b> banned loop${n === 1 ? "" : "s"}` : "No banned loops"); },
   setLaneType(l, t) { remember(); l.type = t; l.previewSpin(true); refreshAll(); },
   commitCrop() {}, commitNudge() {},
-  reveal(l) { toast(l.loop ? `Would open <b>${l.loop.path}</b> in Explorer` : "No loop on this lane"); },
-  revealExports() { toast("Would open <b>Music\\Mania\\Exports</b>"); },
+  reveal(l) { toast(l.loop ? `Would open <b>${l.loop.path}</b> in ${FILE_APP}` : "No loop on this lane"); },
+  revealExports() { toast(`Would open <b>${EXPORTS}</b>`); },
   addPack() {
     const had = pool.length; remember(); if (!had) buildPool();
     $("#status_text").textContent = "Scanning Late Night Tech.zip \u2026 214 / 600";
@@ -570,10 +694,16 @@ const actions = IS_PLUGIN ? {
     ls = ls.filter(l => l.loop && !P[`lane${l.n}_mute`].v);
     if (!ls.length) return toast("Nothing to drag. Spin first.");
     const files = ls.map(l => `${l.type}_${session.bpm}_${l.retuneText() || l.keyText() || "x"}_${(l.loop.id * 2654435761 >>> 0).toString(16).slice(0, 4)}.wav`);
-    toast(ls.length === 1 ? `<b>${files[0]}</b> saved to Music\\Mania\\Exports\\Session 01. Drop it on a DAW track.`
-      : `<b>${files.length} loops</b> saved to Music\\Mania\\Exports\\Session 01. Drop them on your DAW tracks.`);
+    toast(ls.length === 1 ? `<b>${files[0]}</b> saved to ${EXPORTS}. Drop it on a DAW track.`
+      : `<b>${files.length} loops</b> saved to ${EXPORTS}. Drop them on your DAW tracks.`);
   },
 };
+const previewSlots = [null, null, null, null], previewHistory = { list: [], pos: -1 };
+function pushHistory() {
+  const h = previewHistory; h.list = h.list.slice(0, h.pos + 1); h.list.push(snapshot());
+  if (h.list.length > 32) h.list.shift(); h.pos = h.list.length - 1;
+  session.historyPos = h.pos; session.historyLen = h.list.length;
+}
 function pulseSpin() { const b = $("#btn_spin"); b.classList.add("pulse"); setTimeout(() => b.classList.remove("pulse"), 180); }
 
 function onParamChanged(id) {
@@ -600,8 +730,18 @@ function refreshAll() {
     : "Empty session. Add a pack to start.");
   $("#btn_spin").disabled = !session.loops;
   $("#btn_spin_drums").disabled = !session.loops; $("#btn_spin_music").disabled = !session.loops;
-  refreshDim(); refreshUndo();
+  // groove slots, SPIN history, PREVIEW clock
+  $("#slots").querySelectorAll(".btn").forEach(b => { const k = +b.dataset.k, f = !!session.slots[k];
+    b.classList.toggle("filled", f); b.title = `Slot ${"ABCD"[k]}: ` + (f ? "click to recall, right-click to store over or clear" : "click to store the groove"); });
+  $("#hist_text").textContent = session.historyLen ? `${session.historyPos + 1}/${session.historyLen}` : "0/0";
+  $("#hist_back").disabled = session.historyPos <= 0;
+  $("#hist_fwd").disabled = session.historyPos >= session.historyLen - 1;
+  $("#btn_preview").classList.toggle("on", !!session.preview);
+  $("#btn_preview").classList.toggle("live", !!session.previewing);
+  $("#clock_text").textContent = session.previewing ? "PREVIEW" : "HOST";
+  refreshDim(); refreshUndo(); refreshFx();
 }
+function refreshFx() { $("#fxpads").querySelectorAll(".pad").forEach(b => b.classList.toggle("on", b.dataset.fx === session.fx)); }
 
 /* =====================================================================
    BACKEND EVENTS (plugin mode)
@@ -612,6 +752,7 @@ function applyLaneState(arr) {
     const changed = !l.loop !== !s.loop || (s.loop && l.loop && (s.loop.name !== l.loop.name || s.loop.retuneText !== l.loop.retuneText));
     l.type = s.type || l.type; l.loop = s.loop || null; l.missing = !!s.missing;
     l.cropStart = s.cropStart | 0; l.cropLen = s.cropLen || (s.loop ? s.loop.bars : 0); l.nudge = s.nudge | 0;
+    l.rev = !!s.rev; l.oct = s.oct | 0; l.out = !!s.out; l.hostGated = s.gated != null ? !!s.gated : null;
     l.refresh(); if (changed && l.loop) l.flash();
     l.setRendering(!!s.rendering);
   });
@@ -622,11 +763,16 @@ onBackend("hostInfo", d => {
   session.bpm = +d.bpm || session.bpm; session.playing = !!d.playing;
   const u = !!d.canUndo, r = !!d.canRedo;
   if (u !== session.canUndo || r !== session.canRedo) { session.canUndo = u; session.canRedo = r; refreshUndo(); }
+  const pv = !!d.preview, pg = !!d.previewing, fx = d.fx || "";
+  if (pv !== session.preview || pg !== session.previewing) { session.preview = pv; session.previewing = pg; refreshAll(); }
+  if (fx !== session.fx) { session.fx = fx; refreshFx(); }
   $("#host_bpm").textContent = session.bpm.toFixed(2);
 });
 onBackend("session", d => {
   session.packs = d.packs | 0; session.loops = d.loops | 0; session.status = d.status || ""; session.scanning = !!d.scanning;
   session.banned = d.banned | 0;
+  session.slots = Array.isArray(d.slots) ? d.slots.map(Boolean) : session.slots;
+  session.historyPos = d.historyPos | 0; session.historyLen = d.historyLen | 0;
   lanes.forEach(l => l.refresh()); refreshAll();
 });
 onBackend("lanes", applyLaneState);
@@ -640,6 +786,7 @@ for (let n = 1; n <= 9; n++) lanes.push(new Lane(n));
 $("#lanes").appendChild(DRAWER);
 knob($("#trim"), "trim", { size: 34, label: "Trim" });
 knob($("#master_vol"), "master_vol", { size: 40, label: "Master" });
+knob($("#energy"), "energy", { size: 34, label: "Energy" });
 toggle($("#key_on"), "key_on"); toggle($("#limiter_on"), "limiter_on");
 segmented($("#key_scale"), "key_scale"); segmented($("#transients"), "transients");
 segmented($("#fill_every"), "fill_every"); segmented($("#fill_style"), "fill_style");
@@ -649,14 +796,60 @@ $("#key_root").addEventListener("click", e => { e.stopPropagation();
   showMenu($("#key_root"), NOTES.map((nm, i) => ({ label: nm, sel: i === P.key_root.v, act: () => { remember(); setParam("key_root", i); } }))); });
 $("#btn_spin").addEventListener("click", () => { pulseSpin(); actions.spinAll(); });
 $("#btn_undo").addEventListener("click", undo); $("#btn_redo").addEventListener("click", redo);
-$("#btn_new").addEventListener("click", () => actions.newSession());
 $("#btn_add_pack").addEventListener("click", e => { e.stopPropagation(); actions.addPack(); });
-$("#btn_save").addEventListener("click", () => actions.saveSession());
-$("#btn_open").addEventListener("click", () => actions.openSession());
+$("#btn_file").addEventListener("click", e => { e.stopPropagation(); showMenu($("#btn_file"), [
+  { label: "New", hint: "clears packs and lanes", act: () => actions.newSession() },
+  { label: "Open session...", hint: ".mania", act: () => actions.openSession() },
+  { label: "Save session...", hint: ".mania", act: () => actions.saveSession() },
+  "-",
+  { label: "Build around my loop...", hint: "your own file", act: () => actions.buildAround() },
+  { label: "Banned loops...", hint: session.banned ? String(session.banned) : null, act: () => bannedMenu() },
+  { label: "Open exports folder", act: () => actions.revealExports() }]); });
+function bannedMenu() {
+  Promise.resolve(actions.getBanned()).then(list => {
+    list = Array.isArray(list) ? list : [];
+    const items = [{ head: list.length ? `Banned loops (${list.length}) \u00b7 click to unban` : "Banned loops" }];
+    if (!list.length) items.push({ label: "None. Ban a loop from a lane's name menu.", act: () => {} });
+    list.slice(0, 24).forEach(b => items.push({ label: b.name, hint: b.pack || "",
+      act: () => Promise.resolve(actions.unban(b.id)).then(() => setTimeout(bannedMenu, 0)) }));
+    if (list.length > 24) items.push({ label: `... and ${list.length - 24} more`, act: () => {} });
+    if (list.length > 1) items.push("-", { label: "Unban all", act: () => actions.clearBans() });
+    showMenu($("#btn_file"), items);
+  });
+}
+$("#slots").querySelectorAll(".btn").forEach(b => {
+  const k = +b.dataset.k;
+  b.addEventListener("click", () => actions.slot(k, session.slots[k] ? "recall" : "store"));
+  b.addEventListener("contextmenu", e => { e.preventDefault(); e.stopPropagation();
+    showMenu(b, [{ head: `Slot ${"ABCD"[k]}` },
+      { label: session.slots[k] ? "Store over" : "Store the groove", act: () => actions.slot(k, "store") },
+      ...(session.slots[k] ? [{ label: "Recall", act: () => actions.slot(k, "recall") }, { label: "Clear", act: () => actions.slot(k, "clear") }] : [])]); });
+});
+$("#hist_back").addEventListener("click", () => actions.history(-1));
+$("#hist_fwd").addEventListener("click", () => actions.history(1));
+$("#btn_preview").addEventListener("click", () => actions.setPreview(!session.preview));
+$("#btn_undo").title = `Undo (${MOD_KEY}+Z)`; $("#btn_redo").title = `Redo (${MOD_KEY}+Shift+Z)`;
 setupDrag($("#btn_drag_all"), () => lanes);
+setupDrag($("#btn_drag_mix"), () => lanes, true);
+// performance FX: held while the pad (or key) is down
+const FX_KEYS = { KeyQ: "stutter", KeyW: "reverse", KeyE: "filter", KeyR: "tapestop" };
+const fxHeld = new Set();
+function fxPress(name, held) {
+  if (held === fxHeld.has(name)) return;
+  held ? fxHeld.add(name) : fxHeld.delete(name);
+  actions.perfFx(name, held);
+}
+$("#fxpads").querySelectorAll(".pad").forEach(b => {
+  const name = b.dataset.fx;
+  b.addEventListener("pointerdown", e => { e.preventDefault(); b.setPointerCapture(e.pointerId); fxPress(name, true); });
+  ["pointerup", "pointercancel", "lostpointercapture"].forEach(t => b.addEventListener(t, () => fxPress(name, false)));
+});
+addEventListener("blur", () => [...fxHeld].forEach(n => fxPress(n, false)));
+document.addEventListener("keyup", e => { if (FX_KEYS[e.code]) fxPress(FX_KEYS[e.code], false); });
 document.addEventListener("click", hideMenu);
 document.addEventListener("keydown", e => {
   if (e.key === "Escape") { hideMenu(); if (openDrawer) toggleDrawer(openDrawer); }
+  if (FX_KEYS[e.code] && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); if (!e.repeat) fxPress(FX_KEYS[e.code], true); return; }
   if (e.code === "Space") { e.preventDefault(); if (session.loops) { pulseSpin(); actions.spinAll(); } }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (e.shiftKey && /^Digit[1-9]$/.test(e.code)) { const n = +e.code.slice(5); remember(); setParam(`lane${n}_lock`, P[`lane${n}_lock`].v ? 0 : 1); return; }
@@ -672,7 +865,7 @@ function frame(now) {
   if (IS_PLUGIN) {
     const m = session.meters;
     lanes.forEach((l, i) => { const s = m && m.lanes ? m.lanes[i] : null;
-      l.draw(l.loop && s && s.play != null ? s.play : null); l.level = s ? s.level : 0; setMeter($(".meter", l.row), l.level, l); });
+      l.draw(l.loop && s && s.play != null ? l.displayPlay(s.play) : null); l.level = s ? s.level : 0; setMeter($(".meter", l.row), l.level, l); });
     const ms = m && m.master ? m.master : [0, 0]; mL = ms[0]; mR = ms[1];
   } else {
     const beats = (now - t0) / 1000 * session.bpm / 60;
@@ -712,7 +905,7 @@ if (IS_PLUGIN) {
 } else {
   buildPool(); lanes.forEach(l => l.previewSpin(true));
   setParam("lane2_lock", 1, true); setParam("lane9_vol", -6, true); setParam("lane7_filter", 0.35, true);
-  session.bpm = 126; undoStack.length = 0;
+  session.bpm = 126; undoStack.length = 0; pushHistory();
 }
 refreshAll();
 addEventListener("resize", fit);

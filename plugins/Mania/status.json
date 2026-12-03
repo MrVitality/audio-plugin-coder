@@ -1,11 +1,11 @@
 {
   "plugin_name": "Mania",
-  "version": "v0.1.0",
+  "version": "v0.2.0",
   "current_phase": "code_complete",
   "ui_framework": "webview",
   "complexity_score": 4,
   "created_at": "2026-12-02T00:00:00Z",
-  "last_modified": "2026-12-02T22:30:00Z",
+  "last_modified": "2026-12-03T06:00:00Z",
   "phase_history": [
     {
       "phase": "ideation",
@@ -37,6 +37,11 @@
       "phase": "code_extras",
       "completed_at": "2026-12-02T22:30:00Z",
       "notes": "Per-lane swing, SPIN drums/music, favourite/ban (global), FILL every 4/8 bars (swap/drop/roll with alternate loops), MIDI note control (C1 spin, C#1 drums, D1 music, C2.. mutes, C3.. re-spins). 72 params; MIDI-CC parameter emulation off."
+    },
+    {
+      "phase": "code_v0.2",
+      "completed_at": "2026-12-03T06:00:00Z",
+      "notes": "Groove slots A-D + SPIN history, lane arrows, REVERSE/OCTAVE, PREVIEW (plays with host stopped), DRAG MIX, ENERGY macro, multi-out (9 optional stereo lane buses + OWN OUT), performance FX (stutter/reverse/filter/tape stop; keys QWER, MIDI C4-D#4), CHOP, reverb/delay sends, key detection from audio, Build around my loop, banned-loops list, waveforms shaped by TRANSIENTS + swing, Mac labels. Fixed: LIMIT added ~6 dB make-up + clipped (new SafetyLimiter); zip-pack loops could render silent (dangling MemoryInputStream). UI 1240x720. 100 params. macOS test-build workflow + tester installer."
     }
   ],
   "validation": {
@@ -48,7 +53,7 @@
     "code_complete": true,
     "tests_passed": false,
     "ship_ready": false,
-    "tests_note": "Linux: ManiaTests 33/33, ManiaHostTest (real VST3) pass on folder + zip packs incl. MIDI; CPU 0.79 %. Windows/Ableton Live 12 checks pending."
+    "tests_note": "Linux: ManiaTests 49/49, ManiaHostTest (real VST3) pass on folder + zip packs incl. MIDI, FX, LIMIT, ENERGY; UI checked in Chromium (preview + mocked plugin bridge) and the JACK standalone. Windows/Ableton Live 12 checks (DRAG, multi-out) and macOS build pending."
   },
   "framework_selection": {
     "decision": "webview",
