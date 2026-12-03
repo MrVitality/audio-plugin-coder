@@ -4,6 +4,7 @@
 #include <juce_dsp/juce_dsp.h>
 #include "session/ManiaSession.h"
 #include "engine/MasterFX.h"
+#include "engine/LaunchQuantiser.h"
 #include <atomic>
 
 //==============================================================================
@@ -27,7 +28,7 @@ public:
 
     //==============================================================================
     const juce::String getName() const override { return JucePlugin_Name; }
-    bool acceptsMidi() const override { return true; }   // notes trigger SPIN / mutes / re-spins
+    bool acceptsMidi() const override { return true; }   // notes trigger SPIN / start-stop / re-spins
     bool producesMidi() const override { return false; }
     bool isMidiEffect() const override { return false; }
     double getTailLengthSeconds() const override { return 0.0; }
@@ -70,6 +71,19 @@ public:
     // MIDI notes for the performance FX (held): C4 stutter, C#4 reverse, D4 filter, D#4 tape stop.
     static constexpr int midiFxFirst = 72;
 
+    /** Start / stop state for the UI: bit i = lane i (0..8), bit 9 = master. 'Playing' is what you
+        hear; 'waiting' means a start or stop is queued for the next grid line. Any thread. */
+    static constexpr int masterChannel = mania::numLanes;
+    juce::uint32 getLaunchPlayingBits() const noexcept { return launchPlayingBits.load (std::memory_order_relaxed); }
+    juce::uint32 getLaunchWaitingBits() const noexcept { return launchWaitingBits.load (std::memory_order_relaxed); }
+
+    /** Quantise grid in beats for a launch_q choice (0 = off). */
+    static double launchGridBeats (int choice) noexcept
+    {
+        static constexpr double grid[] = { 0.0, 1.0, 4.0, 8.0, 16.0 };
+        return grid[juce::jlimit (0, 4, choice)];
+    }
+
     /** Master meter peaks since the last call (left, right). */
     std::pair<float, float> takeMasterPeaks() noexcept { return { masterPeakL.exchange (0.0f), masterPeakR.exchange (0.0f) }; }
 
@@ -97,6 +111,21 @@ private:
 
     static BusesProperties makeBuses();
     void renderChunk (juce::AudioBuffer<float>& buffer, int start, int numSamples, const mania::Transport&);
+
+    // ---- Launch quantise (audio thread) ----
+    /** Reads mute / master parameter changes and asks the quantiser for each lane's target state. */
+    void updateLaunchTargets (double ppq, double grid, bool playing);
+    bool laneTarget (int lane, bool anySolo) const noexcept;
+    mania::LaunchQuantiser<mania::numLanes + 1> launch;   // lanes 0..8 + master
+    std::array<bool, mania::numLanes> muteState {};        // follows the parameter, flipped early by MIDI
+    std::array<float, mania::numLanes> lastMuteParam {};
+    bool masterState = true;
+    float lastMasterParam = 1.0f;
+    bool launchReady = false, wasPlaying = false;
+    double expectedPpq = 0.0;
+    std::atomic<juce::uint32> launchPlayingBits { 0x3ff }, launchWaitingBits { 0 };
+    std::atomic<float>* launchQParam = nullptr;
+    std::atomic<float>* masterPlayParam = nullptr;
 
     juce::AudioBuffer<float> laneScratch, reverbBus, delayBus;
     mania::SendFX sendFx;

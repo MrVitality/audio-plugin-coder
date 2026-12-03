@@ -24,7 +24,7 @@ namespace
 
     void panGains (const LaneControls& c, float& l, float& r, float extraGain = 1.0f)
     {
-        const float gain = c.audible ? juce::Decibels::decibelsToGain (c.gainDb, -59.9f) * extraGain : 0.0f;
+        const float gain = juce::Decibels::decibelsToGain (c.gainDb, -59.9f) * extraGain;   // start / stop: runGain
         const float angle = (juce::jlimit (-1.0f, 1.0f, c.pan) + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
         l = gain * std::cos (angle) * juce::MathConstants<float>::sqrt2;   // centre = unity
         r = gain * std::sin (angle) * juce::MathConstants<float>::sqrt2;
@@ -211,6 +211,7 @@ void LanePlayer::prepare (double sr, int maxBlockSize)
     filter.setResonance (0.7071f);
     gainL.reset (sr, 0.02);
     gainR.reset (sr, 0.02);
+    runStep = 1.0f / juce::jmax (1.0f, (float) (sr * 0.003));   // 3 ms start / stop ramp
 }
 
 void LanePlayer::publish (LaneSnapshotPtr s)
@@ -278,6 +279,7 @@ void LanePlayer::process (juce::AudioBuffer<float>& out, int start, int numSampl
     const float hold = holdSecondsFor (c.transients, c.trim);
     const double secondsPerBeat = t.beatsPerSample > 0.0 ? 1.0 / (t.beatsPerSample * sampleRate) : 0.5;
     const float transportStep = 1.0f / (float) fadeSamples;
+    const float runTarget = c.audible ? 1.0f : 0.0f;
     float peak = 0.0f;
 
     for (int i = 0; i < numSamples; ++i)
@@ -321,8 +323,14 @@ void LanePlayer::process (juce::AudioBuffer<float>& out, int start, int numSampl
             r = filter.processSample (1, r);
         }
 
-        l *= gainL.getNextValue();
-        r *= gainR.getNextValue();
+        // Start / stop (mute, solo, master): a short ramp from the first sample of the switch, so a
+        // quantised start lands on the bar line without a click and keeps the downbeat.
+        if (runGain != runTarget)
+            runGain = runTarget > runGain ? juce::jmin (runTarget, runGain + runStep)
+                                          : juce::jmax (runTarget, runGain - runStep);
+
+        l *= gainL.getNextValue() * runGain;
+        r *= gainR.getNextValue() * runGain;
 
         out.addSample (0, start + i, l);
         out.addSample (1, start + i, r);

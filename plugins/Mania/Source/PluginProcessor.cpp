@@ -29,6 +29,8 @@ ManiaAudioProcessor::ManiaAudioProcessor()
     fillEveryParam  = apvts.getRawParameterValue (ID::fillEvery);
     fillStyleParam  = apvts.getRawParameterValue (ID::fillStyle);
     energyParam     = apvts.getRawParameterValue (ID::energy);
+    launchQParam    = apvts.getRawParameterValue (ID::launchQ);
+    masterPlayParam = apvts.getRawParameterValue (ID::masterPlay);
 
     session = std::make_unique<mania::ManiaSession> (apvts, undoManager, lanePlayers);
 }
@@ -92,27 +94,14 @@ bool ManiaAudioProcessor::isBusesLayoutSupported (const BusesLayout& layouts) co
 void ManiaAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi)
 {
     juce::ScopedNoDenormals noDenormals;
-    for (const auto meta : midi)
-    {
-        const auto msg = meta.getMessage();
-        const int note = msg.getNoteNumber();
-        const bool fxNote = note >= midiFxFirst && note < midiFxFirst + mania::PerformanceFX::numModes;
-        if (msg.isNoteOn())
-        {
-            if (fxNote) performanceFx.setHeld (note - midiFxFirst, true);     // held: real time, no delay
-            else        session->queueMidiNote (note);
-        }
-        else if (msg.isNoteOff() && fxNote)
-        {
-            performanceFx.setHeld (note - midiFxFirst, false);
-        }
-    }
-    midi.clear();
     buffer.clear();
 
     const int numSamples = buffer.getNumSamples();
     if (numSamples == 0)
+    {
+        midi.clear();
         return;
+    }
 
     // ---- Transport: follow the host; without one (standalone) run our own clock -------------
     double bpm = hostInfo.bpm.load (std::memory_order_relaxed);
@@ -156,13 +145,95 @@ void ManiaAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
     hostInfo.previewing.store (previewing, std::memory_order_relaxed);
     session->setHostFormat (bpm, currentSampleRate);
 
-    // ---- Lanes, in chunks no bigger than the scratch buffers ------------------------------------
-    const int chunk = laneScratch.getNumSamples();
-    for (int start = 0; start < numSamples; start += chunk)
+    // ---- Launch quantise: lanes start / stop on the grid --------------------------------------
+    const double grid = launchGridBeats (juce::roundToInt (launchQParam->load()));
+    if (! launchReady)
     {
-        const int n = juce::jmin (chunk, numSamples - start);
-        renderChunk (buffer, start, n, { playing, ppq + start * beatsPerSample, beatsPerSample });
+        bool anySolo = false;
+        for (int i = 0; i < mania::numLanes; ++i)
+        {
+            lastMuteParam[(size_t) i] = laneParams[(size_t) i].mute->load();
+            muteState[(size_t) i] = lastMuteParam[(size_t) i] > 0.5f;
+            anySolo = anySolo || laneParams[(size_t) i].solo->load() > 0.5f;
+        }
+        lastMasterParam = masterPlayParam->load();
+        masterState = lastMasterParam > 0.5f;
+        for (int i = 0; i < mania::numLanes; ++i)
+            launch.reset (i, laneTarget (i, anySolo));
+        launch.reset (masterChannel, masterState);
+        launchReady = true;
     }
+    else if (playing && wasPlaying && std::abs (ppq - expectedPpq) > 0.25)
+    {
+        launch.rebase (ppq, grid);   // loop brace / relocate: wait for the next line from here
+    }
+    if (! playing)
+        launch.settle();
+    wasPlaying = playing;
+    expectedPpq = ppq + numSamples * beatsPerSample;
+
+    // ---- MIDI. Start / stop notes are scheduled at their own position, so a note on the bar
+    // line starts or stops the lane on that bar (the parameter catches up on the message thread).
+    for (const auto meta : midi)
+    {
+        const auto msg = meta.getMessage();
+        const int note = msg.getNoteNumber();
+        const bool fxNote = note >= midiFxFirst && note < midiFxFirst + mania::PerformanceFX::numModes;
+        if (msg.isNoteOn())
+        {
+            if (fxNote)
+            {
+                performanceFx.setHeld (note - midiFxFirst, true);     // held: real time, no delay
+                continue;
+            }
+            const bool muteNote = note >= mania::midiMuteFirst && note < mania::midiMuteFirst + mania::numLanes;
+            if (muteNote || note == mania::midiMasterPlay)
+            {
+                updateLaunchTargets (ppq, grid, playing);   // pick up any earlier parameter change first
+                if (muteNote)
+                    muteState[(size_t) (note - mania::midiMuteFirst)] = ! muteState[(size_t) (note - mania::midiMuteFirst)];
+                else
+                    masterState = ! masterState;
+                updateLaunchTargets (ppq + juce::jlimit (0, numSamples, meta.samplePosition) * beatsPerSample, grid, playing);
+            }
+            session->queueMidiNote (note);
+        }
+        else if (msg.isNoteOff() && fxNote)
+        {
+            performanceFx.setHeld (note - midiFxFirst, false);
+        }
+    }
+    midi.clear();
+
+    // ---- Lanes, in chunks no bigger than the scratch buffers, split where a lane starts / stops ----
+    const int chunk = laneScratch.getNumSamples();
+    for (int start = 0; start < numSamples;)
+    {
+        int n = juce::jmin (chunk, numSamples - start);
+        const double chunkPpq = ppq + start * beatsPerSample;
+        updateLaunchTargets (chunkPpq, grid, playing);
+        launch.advance (chunkPpq);
+
+        double next = 0.0;
+        if (playing && launch.nextSwitch (chunkPpq, chunkPpq + n * beatsPerSample, next))
+        {
+            const int k = (int) std::ceil ((next - chunkPpq) / beatsPerSample - 1.0e-6);
+            if (k > 0 && k < n)
+                n = k;
+        }
+
+        renderChunk (buffer, start, n, { playing, chunkPpq, beatsPerSample });
+        start += n;
+    }
+
+    juce::uint32 playingBits = 0, waitingBits = 0;
+    for (int i = 0; i <= mania::numLanes; ++i)
+    {
+        if (launch.isOn (i))      playingBits |= 1u << i;
+        if (launch.isPending (i)) waitingBits |= 1u << i;
+    }
+    launchPlayingBits.store (playingBits, std::memory_order_relaxed);
+    launchWaitingBits.store (waitingBits, std::memory_order_relaxed);
 
     // ---- Main mix: performance FX, master, safety limiter ------------------------------------
     auto main = getBusBuffer (buffer, false, 0);
@@ -185,10 +256,6 @@ void ManiaAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::
 
 void ManiaAudioProcessor::renderChunk (juce::AudioBuffer<float>& buffer, int start, int n, const mania::Transport& transport)
 {
-    bool anySolo = false;
-    for (auto& lp : laneParams)
-        anySolo = anySolo || lp.solo->load() > 0.5f;
-
     const int transients = juce::roundToInt (transientsParam->load());
     const float trim = trimParam->load();
     static constexpr int fillBars[] = { 0, 4, 8 };
@@ -208,7 +275,7 @@ void ManiaAudioProcessor::renderChunk (juce::AudioBuffer<float>& buffer, int sta
         c.gainDb = lp.vol->load();
         c.pan = lp.pan->load();
         c.filter = lp.filter->load();
-        c.audible = lp.mute->load() < 0.5f && (! anySolo || lp.solo->load() > 0.5f);
+        c.audible = launch.isOn (i);   // mute / solo / master, after launch quantise
         c.transients = transients;
         c.trim = trim;
         c.swing = lp.swing->load() / 100.0f;
@@ -252,6 +319,40 @@ void ManiaAudioProcessor::renderChunk (juce::AudioBuffer<float>& buffer, int sta
         sendFx.process (reverbBus, delayBus, main, start, n, 1.0 / transport.beatsPerSample);
         fxTailSamples -= n;
     }
+}
+
+//==============================================================================
+bool ManiaAudioProcessor::laneTarget (int i, bool anySolo) const noexcept
+{
+    return masterState && ! muteState[(size_t) i]
+        && (! anySolo || laneParams[(size_t) i].solo->load() > 0.5f);
+}
+
+void ManiaAudioProcessor::updateLaunchTargets (double ppq, double grid, bool playing)
+{
+    // A parameter edge (UI click, automation, the echo of a MIDI toggle) sets the state. The echo
+    // of a MIDI toggle matches what the audio thread already did, so it changes nothing.
+    bool anySolo = false;
+    for (int i = 0; i < mania::numLanes; ++i)
+    {
+        const auto& lp = laneParams[(size_t) i];
+        const float m = lp.mute->load();
+        if (m != lastMuteParam[(size_t) i])
+        {
+            lastMuteParam[(size_t) i] = m;
+            muteState[(size_t) i] = m > 0.5f;
+        }
+        anySolo = anySolo || lp.solo->load() > 0.5f;
+    }
+    if (const float mp = masterPlayParam->load(); mp != lastMasterParam)
+    {
+        lastMasterParam = mp;
+        masterState = mp > 0.5f;
+    }
+
+    for (int i = 0; i < mania::numLanes; ++i)
+        launch.request (i, laneTarget (i, anySolo), ppq, grid, playing);
+    launch.request (masterChannel, masterState, ppq, grid, playing);
 }
 
 //==============================================================================

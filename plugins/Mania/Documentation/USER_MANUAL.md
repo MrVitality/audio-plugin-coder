@@ -1,6 +1,6 @@
 # Mania — User Manual
 
-**Manix Entertainment** · Version 0.2.0 · Windows VST3 · macOS VST3 / AU (test builds)
+**Manix Entertainment** · Version 0.3.0 · Windows VST3 · macOS VST3 / AU (test builds)
 
 Mania builds a full groove out of the sample packs you already own. Point it at a pack, and it sorts every loop into nine lanes, locks them to your project tempo and key, and plays them together. Hit **SPIN** until it grooves, **LOCK** what you like, and **DRAG** the loops straight onto your Live tracks.
 
@@ -37,7 +37,7 @@ These builds work on macOS 10.15 or later, on both Apple Silicon and Intel. They
 |---|---|
 | **Header** | Pack and loop counts · ADD PACK · **FILE** (New, Open, Save, Build around my loop, Banned loops, Exports folder) · **KEY** with root and MIN/MAJ · **SLOTS A–D** · SPIN history ◀ ▶ · Undo / Redo · **PREVIEW** · Live's tempo |
 | **Lanes 1–9** | KICK, BASS, HATS, CLAP, PERC, PERC, TOPS, LEAD, VOCAL. Each row shows its loop, tempo, bar count and key, with a waveform and moving playhead |
-| **Footer** | TRANSIENTS (OFF/S/M/L) + TRIM · LIMIT · **FILL** (OFF/4/8) + STYLE (SWAP/DROP/ROLL) · **ENERGY** · DRUMS / MUSIC · **SPIN** · DRAG ALL / **DRAG MIX** · **FX pads** · MASTER |
+| **Footer** | TRANSIENTS (OFF/S/M/L) + TRIM · LIMIT · **FILL** (OFF/4/8) + style (SWAP/DROP/ROLL ▾) · **ENERGY** · **STOP / START** + **Q** (start / stop quantise) · DRUMS / MUSIC · **SPIN** · DRAG ALL / **DRAG MIX** · **FX pads** · MASTER |
 
 ### Lane controls
 
@@ -46,7 +46,7 @@ These builds work on macOS 10.15 or later, on both Apple Silicon and Intel. They
 | **Lane name ▾** | Change what the lane plays (any lane can be any type), mark the loop ☆ **Favourite**, **Ban** it, **Clear all bans**, show the loop's file in Explorer (Finder on Mac), or open the exports folder |
 | **LOCK** | SPIN leaves this lane alone. Re-spin still works on it |
 | **◀ Dice ▶** | The dice re-spins just this lane. The arrows step to the previous / next loop of the same type, in name order, so you can audition a pack one loop at a time |
-| **M / S** | Mute / solo |
+| **M / S** | Stop / start the lane (mute) and solo. With **Q** on, the change waits for the next beat or bar line and M blinks until it happens |
 | **VOL / FLT** | Lane volume; one-knob DJ filter (left = low-pass, centre = off, right = high-pass) |
 | **⌄** | Opens the lane drawer (below) |
 | **Waveform** | Drag the crop edges directly on the waveform |
@@ -131,6 +131,17 @@ Fills follow Live's bars, so they land where your arrangement's phrases do. Expo
 
 ## 8. Performance tools
 
+**Starting and stopping lanes on the bar (Q).** Every way of starting or stopping a lane (the lane's **M** and **S** buttons, the **STOP / START** button, MIDI notes and Live automation) waits for the next grid line, so lanes drop in and out in time, the way clips do in Live.
+
+- **Q** (footer, under STOP) sets the grid: **Off** (straight away), **1 Beat**, **1 Bar** (the default), **2 Bars** or **4 Bars**.
+- While a lane is waiting, its **M** button blinks. The row dims when the lane actually stops.
+- Changed your mind? Click again before the line and nothing happens.
+- **STOP / START** stops or starts every lane together, on the same grid. The lanes' own M / S settings are kept, so START brings back exactly what was playing.
+- Lanes stay in time while stopped, so a lane always comes back at the right place in its loop, in step with the others.
+- A start or stop fades over 3 ms from the line itself, so it doesn't click and the downbeat still hits.
+- With Live stopped, changes happen straight away.
+- A MIDI note placed on the bar line (for example in a clip) starts or stops the lane on that exact bar.
+
 **Groove slots A–D.**
 - Click an empty slot to store the current groove: every lane's type, loop, crop, nudge, reverse and octave. A dot marks a filled slot.
 - Click a filled slot to bring that groove back. It lands on the next bar, like any loop change.
@@ -189,11 +200,12 @@ Mania listens to MIDI notes on its own track. In Live, arm the track or play a M
 | **C1** | SPIN |
 | **C#1** | SPIN drums |
 | **D1** | SPIN music |
-| **C2 – G#2** | Mute / unmute lanes 1 – 9 |
+| **C2 – G#2** | Stop / start lanes 1 – 9 (on the Q grid) |
+| **A2** | STOP / START all lanes (on the Q grid) |
 | **C3 – G#3** | Re-spin lanes 1 – 9 |
 | **C4 – D#4** | Hold for STUTTER, REVERSE, FILTER, TAPE STOP (released when the note ends) |
 
-Tip: put C1 at the start of every 8th bar in a MIDI clip and the groove changes itself through the track. Mute changes show up in Live like a knob move.
+Tip: put C1 at the start of every 8th bar in a MIDI clip and the groove changes itself through the track. Lane notes on the bar line drop lanes in and out right on that bar. Start / stop changes show up in Live like a knob move, so you can record them as automation too.
 
 ## 10. Exporting to Live (DRAG)
 
@@ -232,6 +244,7 @@ Tip: put C1 at the start of every 8th bar in a MIDI clip and the groove changes 
 ## 13. Sound and safety
 
 - **Loop changes are quantised.** A new loop starts on the next bar line with a 10 ms crossfade, so nothing clicks or jumps.
+- **Starts and stops are quantised too** (Q, default 1 bar), with a 3 ms fade from the line.
 - **The mix bus has 6 dB of headroom** before MASTER. The **LIMIT** safety limiter (on by default) holds peaks at −0.3 dBFS. It adds no extra loudness.
 - **New in 0.2:** the old limiter quietly added about 6 dB of gain and could clip. Sets made with 0.1 will sound about 6 dB quieter and cleaner. Turn up MASTER (or the track) if you want the old level back.
 - **Following Live's tempo:** Mania re-renders loops in the background, and the old ones keep playing until the new ones are ready.
@@ -247,7 +260,7 @@ Tip: put C1 at the start of every 8th bar in a MIDI clip and the groove changes 
 | Problem | Fix |
 |---|---|
 | Mania isn't in Live | Rescan plug-ins (Settings → Plug-Ins). Check `Mania.vst3` is in `C:\Program Files\Common Files\VST3\` |
-| No sound | Press Play in Live. Mania follows Live's transport. Check MASTER, mute/solo, and that lanes show loops |
+| No sound | Press Play in Live. Mania follows Live's transport. Check MASTER, STOP / START, mute/solo, and that lanes show loops |
 | A lane is empty | No file in your packs is named for that lane type. Change the lane type or add a pack |
 | "Loop missing" | The pack was moved or renamed. Add it again, or spin |
 | Drag doesn't drop into Live | Use **▾ → Open exports folder** and drag from Explorer |
@@ -255,4 +268,6 @@ Tip: put C1 at the start of every 8th bar in a MIDI clip and the groove changes 
 | SWAP fill sounds the same | That lane's pack has only one loop of its type, so there's no alternate. Add a pack |
 | OWN OUT lane is silent | The lane left the main mix, so listen on the Live audio track set to **Audio From: Mania → Lane N** with Monitor **In**. Or turn OWN OUT off |
 | Nothing plays with Live stopped | That's normal. Turn on **PREVIEW** to play without Live's transport |
+| A lane keeps playing after I press M | **Q** is on: it stops on the next beat or bar line (M blinks until then). Set **Q** to **Off** for instant |
+| Everything went quiet, meters show nothing | Check the **STOP / START** button. If it says START, all lanes are stopped (MIDI A2 toggles it) |
 | Mac: "Mania can't be opened" | Right-click → Open, or run `xattr -dr com.apple.quarantine` on the plug-in (see README-macOS.txt) |

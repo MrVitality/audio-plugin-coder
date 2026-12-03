@@ -42,7 +42,7 @@ Lane index `N` runs from 1 to 9: KICK, BASS, HATS, CLAP, PERC1, PERC2, TOPS, LEA
 | `lane{N}_verb` | Reverb Send | Float | 0.0 to 100.0 | 0.0 | % |
 | `lane{N}_delay` | Delay Send | Float | 0.0 to 100.0 | 0.0 | % |
 
-That makes 10 + (10 × 9) = **100 parameters**. The VST3 adds a bypass parameter, and MIDI-CC parameter emulation is turned off.
+That makes 10 + (10 × 9) + 2 (`launch_q`, `master_play`, section H) = **102 parameters**. The VST3 adds a bypass parameter, and MIDI-CC parameter emulation is turned off.
 
 **Parameter notes**
 - `transients` sets the gate hold per hit: S ≈ 60 ms, M ≈ 120 ms, L ≈ 220 ms. `trim` scales it between 0.5× and 1.5×.
@@ -243,3 +243,19 @@ It replaced `juce::dsp::Limiter`, which added about +6 dB of make-up gain and cl
 
 **DRAG MIX**: one stereo WAV of the audible lanes (with ENERGY), tiled to the longest crop, × 0.5 headroom × master.
 It is normalised down only if it would peak above −0.2 dBFS. File name: `MIX_<bpm>_<key>_<hash>.wav`.
+
+## H. v0.3 additions: start / stop quantise
+
+| ID | Name | Type | Range | Default |
+| :--- | :--- | :--- | :--- | :--- |
+| `launch_q` | Start/Stop Quantise | Choice | Off, 1 Beat, 1 Bar, 2 Bars, 4 Bars | 1 Bar |
+| `master_play` | Master Start/Stop | Bool | off / on | on |
+
+- A lane is heard when `master_play` is on, its mute is off, and (no lane is soloed, or it is soloed).
+- Every change to that (M, S, STOP / START, MIDI C2-G#2 and A2, automation) is a request. While the host plays, it takes
+  effect on the next `launch_q` grid line (a request up to 1/1000 beat after a line belongs to that line, so a MIDI note on the
+  bar acts on the bar). With the transport stopped, or `launch_q` = Off, it is immediate.
+- Asking for the current state again before the line cancels the request. A transport jump re-aims pending requests at the
+  next line from the new position.
+- The audio block is split at the switch sample. Lanes keep their play position while stopped. LanePlayer ramps 3 ms from the line.
+- The UI blinks a lane's M (and STOP / START) while a request waits.

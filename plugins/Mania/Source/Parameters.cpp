@@ -56,6 +56,9 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
     layout.add (std::make_unique<APF> (pid (ID::energy), "Energy",
                                        juce::NormalisableRange<float> (0.0f, 100.0f, 0.1f), 100.0f,
                                        juce::AudioParameterFloatAttributes().withLabel ("%")));
+    layout.add (std::make_unique<APC> (pid (ID::launchQ), "Start/Stop Quantise",
+                                       juce::StringArray { "Off", "1 Beat", "1 Bar", "2 Bars", "4 Bars" }, 2));
+    layout.add (std::make_unique<APB> (pid (ID::masterPlay), "Master Start/Stop", true));
 
     // ---- Per lane ----------------------------------------------------------
     static const char* laneNames[ID::numLanes] = { "Kick", "Bass", "Hats", "Clap", "Perc 1", "Perc 2", "Tops", "Lead", "Vocal" };

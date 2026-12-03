@@ -628,14 +628,25 @@ void ManiaSession::handleMidiNote (int note)
     if (note == midiSpinDrums) { spinGroup (SpinGroup::drums); return; }
     if (note == midiSpinMusic) { spinGroup (SpinGroup::music); return; }
 
-    if (note >= midiMuteFirst && note < midiMuteFirst + numLanes)
+    // Mute / master toggles. The audio thread has already scheduled the start / stop at the note's
+    // own position (launch quantise); this keeps the parameter, the host and the UI in step.
+    const auto flip = [this] (const juce::String& id)
     {
-        if (auto* p = apvts.getParameter (ParameterIDs::lane (note - midiMuteFirst, ParameterIDs::laneMute)))
+        if (auto* p = apvts.getParameter (id))
         {
             p->beginChangeGesture();
             p->setValueNotifyingHost (p->getValue() > 0.5f ? 0.0f : 1.0f);
             p->endChangeGesture();
         }
+    };
+    if (note >= midiMuteFirst && note < midiMuteFirst + numLanes)
+    {
+        flip (ParameterIDs::lane (note - midiMuteFirst, ParameterIDs::laneMute));
+        return;
+    }
+    if (note == midiMasterPlay)
+    {
+        flip (ParameterIDs::masterPlay);
         return;
     }
 

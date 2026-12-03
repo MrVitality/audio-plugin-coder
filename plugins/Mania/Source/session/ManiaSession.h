@@ -16,7 +16,8 @@ namespace mania
     constexpr int midiSpinAll = 36;       // C1
     constexpr int midiSpinDrums = 37;     // C#1
     constexpr int midiSpinMusic = 38;     // D1
-    constexpr int midiMuteFirst = 48;     // C2 .. G#2: toggle mute, lanes 1-9
+    constexpr int midiMuteFirst = 48;     // C2 .. G#2: toggle mute (start / stop), lanes 1-9
+    constexpr int midiMasterPlay = 57;    // A2: master start / stop
     constexpr int midiRespinFirst = 60;   // C3 .. G#3: re-spin lanes 1-9
     constexpr int numSlots = 4;           // groove slots A-D
     constexpr int maxHistory = 32;        // SPIN history

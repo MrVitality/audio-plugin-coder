@@ -25,7 +25,7 @@ Download the `Mania-macOS` artifact. Testers unzip it and double-click `Install 
 | Path | What |
 |---|---|
 | `Source/library/` | File-name parsing (lane, BPM, key), tempo from length, key detection from audio, KEY rules, pack scanning (folders, .zip, single files) |
-| `Source/engine/` | `LoopRenderer`: decode, resample, Signalsmith Stretch for tempo + KEY + octave, reverse, onsets, peaks. `LanePlayer`: host-synced playback, bar-quantised swaps, gate, swing, chop, ENERGY, DJ filter, offline export. `MasterFX`: send reverb/delay, performance FX, safety limiter |
+| `Source/engine/` | `LoopRenderer`: decode, resample, Signalsmith Stretch for tempo + KEY + octave, reverse, onsets, peaks. `LanePlayer`: host-synced playback, bar-quantised swaps, start/stop ramp, gate, swing, chop, ENERGY, DJ filter, offline export. `MasterFX`: send reverb/delay, performance FX, safety limiter. `LaunchQuantiser`: lane + master start/stop on the beat / bar grid |
 | `Source/session/` | `ManiaSession`: undoable lane state, SPIN / LOCK, render cache, snapshots for the audio thread, export, state + `.mania` files |
 | `Source/Plugin*.cpp` | Processor (transport, mixer, limiter, state) and WebView editor (native functions + events) |
 | `Source/third_party/signalsmith/` | Signalsmith Stretch 1.3.2 + linear 0.6.6 (MIT, vendored) |

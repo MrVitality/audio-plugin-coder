@@ -9,7 +9,8 @@
          "session"  {packs, loops, status, scanning, banned, slots[4], historyPos, historyLen}
          "lanes"    [{type, loop:{name, path, bpm, bars, keyText, keyHeard, user, retuneText, rating, alt,
                       peaks[], onsets[], seconds}|null, cropStart, cropLen, nudge, rev, oct, out, gated}] x9
-         "meters"   {lanes:[{level, play}] x9, master:[l, r]}       (30 Hz)
+         "meters"   {lanes:[{level, play, on, wait}] x9, master:[l, r], masterOn, masterWait}   (30 Hz)
+                    on = the lane is heard now; wait = a start / stop is queued for the next grid line
          "toast"    {html}
    PREVIEW mode (plain browser over http): simulated engine, same UI.
    ===================================================================== */
@@ -72,6 +73,7 @@ defSlider("master_vol", -60, 6, 0, fmtDb); defSlider("trim", 0, 100, 50, v => Ma
 defToggle("key_on", 1); defToggle("limiter_on", 1);
 defChoice("key_root", 9, 12); defChoice("key_scale", 0, 2); defChoice("transients", 0, 4);
 defChoice("fill_every", 0, 3); defChoice("fill_style", 0, 3);
+defChoice("launch_q", 2, 5); defToggle("master_play", 1);
 defSlider("energy", 0, 100, 100, v => Math.round(v) + "%");
 for (let n = 1; n <= 9; n++) {
   defSlider(`lane${n}_vol`, -60, 6, 0, fmtDb); defSlider(`lane${n}_pan`, -1, 1, 0, fmtPan); defSlider(`lane${n}_filter`, -1, 1, 0, fmtFilter);
@@ -205,6 +207,15 @@ function segmented(box, id) {
   btns.forEach(b => b.addEventListener("click", () => { if (+b.dataset.v === P[id].v) return; remember(); setParam(id, +b.dataset.v); }));
 }
 
+/** A caret button that picks one of a choice parameter's values from a menu. */
+function choiceMenu(btn, id, options, labelOf, head) {
+  const draw = v => { btn.innerHTML = labelOf(options[v] || options[0]); };
+  on(id, draw); draw(P[id].v);
+  btn.addEventListener("click", e => { e.stopPropagation();
+    showMenu(btn, [...(head ? [{ head }] : []), ...options.map((o, i) => ({ label: o.label, hint: o.hint, sel: i === P[id].v,
+      act: () => { if (i !== P[id].v) { remember(); setParam(id, i); } } }))]); });
+}
+
 /* ---------- menus & toast ---------- */
 const MENU = $("#menu");
 function showMenu(anchor, items) {
@@ -305,7 +316,9 @@ class Lane {
     knob($(".kvol", row), `lane${n}_vol`, { label: "Vol" });
     knob($(".kflt", row), `lane${n}_filter`, { label: "Flt", bipolar: true });
     toggle($(`#lane${n}_lock`, row), `lane${n}_lock`);
-    toggle($(`#lane${n}_mute`, row), `lane${n}_mute`);
+    this.muteBtn = $(`#lane${n}_mute`, row);
+    toggle(this.muteBtn, `lane${n}_mute`);
+    this.muteBtn.title = `Stop / start this lane on the next beat or bar line (MIDI ${NOTES[n - 1]}2)`;
     toggle($(`#lane${n}_solo`, row), `lane${n}_solo`);
     on(`lane${n}_lock`, v => row.classList.toggle("locked", !!v));
     $(`#lane${n}_respin`, row).addEventListener("click", () => actions.respin(this));
@@ -712,12 +725,13 @@ function onParamChanged(id) {
     refreshAll();
   }
   if (id === "transients" || id === "trim") lanes.forEach(l => l.draw());
-  if (/_mute|_solo/.test(id)) refreshDim();
+  if (/_mute|_solo|master_play/.test(id)) refreshDim();
   if (id === "key_root") $("#key_root").textContent = NOTES[P.key_root.v];
 }
 function refreshDim() {
+  if (IS_PLUGIN && session.meters && session.meters.lanes) return;   // the plugin's start / stop state drives it (frame)
   const anySolo = lanes.some(l => P[`lane${l.n}_solo`].v);
-  lanes.forEach(l => l.row.classList.toggle("dim", !!P[`lane${l.n}_mute`].v || (anySolo && !P[`lane${l.n}_solo`].v)));
+  lanes.forEach(l => l.row.classList.toggle("dim", !P.master_play.v || !!P[`lane${l.n}_mute`].v || (anySolo && !P[`lane${l.n}_solo`].v)));
 }
 function refreshAll() {
   $("#key_root").textContent = NOTES[P.key_root.v];
@@ -789,7 +803,23 @@ knob($("#master_vol"), "master_vol", { size: 40, label: "Master" });
 knob($("#energy"), "energy", { size: 34, label: "Energy" });
 toggle($("#key_on"), "key_on"); toggle($("#limiter_on"), "limiter_on");
 segmented($("#key_scale"), "key_scale"); segmented($("#transients"), "transients");
-segmented($("#fill_every"), "fill_every"); segmented($("#fill_style"), "fill_style");
+segmented($("#fill_every"), "fill_every");
+choiceMenu($("#fill_style"), "fill_style", [
+  { label: "Swap", hint: "drum lanes play their alternate loop" },
+  { label: "Drop", hint: "the kick drops out" },
+  { label: "Roll", hint: "beats 3-4 stutter" }], o => o.label);
+// start / stop quantise + master start / stop
+const LAUNCH_Q = [{ label: "Off", hint: "straight away" }, { label: "1 Beat" }, { label: "1 Bar" }, { label: "2 Bars" }, { label: "4 Bars" }];
+choiceMenu($("#launch_q"), "launch_q", LAUNCH_Q, o => `<b>Q</b> ${o.label}`, "Start / stop on the next");
+const MP_ICON = { stop: '<svg width="8" height="8" viewBox="0 0 8 8" fill="currentColor"><rect width="8" height="8"/></svg>',
+  start: '<svg width="8" height="8" viewBox="0 0 8 8" fill="currentColor"><path d="M0 0l8 4-8 4z"/></svg>' };
+function drawMasterPlay() {
+  const b = $("#master_play"), running = !!P.master_play.v;
+  b.innerHTML = running ? `${MP_ICON.stop}Stop` : `${MP_ICON.start}Start`;
+  b.classList.toggle("stopped", !running);
+}
+on("master_play", drawMasterPlay); drawMasterPlay();
+$("#master_play").addEventListener("click", () => { remember(); setParam("master_play", P.master_play.v ? 0 : 1); });
 $("#btn_spin_drums").addEventListener("click", () => { pulseSpin(); actions.spinGroup("drums"); });
 $("#btn_spin_music").addEventListener("click", () => { pulseSpin(); actions.spinGroup("music"); });
 $("#key_root").addEventListener("click", e => { e.stopPropagation();
@@ -865,7 +895,9 @@ function frame(now) {
   if (IS_PLUGIN) {
     const m = session.meters;
     lanes.forEach((l, i) => { const s = m && m.lanes ? m.lanes[i] : null;
-      l.draw(l.loop && s && s.play != null ? l.displayPlay(s.play) : null); l.level = s ? s.level : 0; setMeter($(".meter", l.row), l.level, l); });
+      l.draw(l.loop && s && s.play != null ? l.displayPlay(s.play) : null); l.level = s ? s.level : 0; setMeter($(".meter", l.row), l.level, l);
+      if (s && s.on != null) { l.row.classList.toggle("dim", !s.on); l.muteBtn.classList.toggle("wait", !!s.wait); } });
+    if (m && m.masterWait != null) $("#master_play").classList.toggle("wait", !!m.masterWait);
     const ms = m && m.master ? m.master : [0, 0]; mL = ms[0]; mR = ms[1];
   } else {
     const beats = (now - t0) / 1000 * session.bpm / 60;
@@ -875,7 +907,7 @@ function frame(now) {
       if (!l.loop) { l.draw(); setMeter($(".meter", l.row), 0, l); return; }
       const len = l.cropLen * 4, pos = (beats % len + len) % len;
       l.draw((l.cropStart * 4 + pos) / (l.loop.bars * 4));
-      const audible = !P[`lane${l.n}_mute`].v && (!anySolo || P[`lane${l.n}_solo`].v);
+      const audible = !!P.master_play.v && !P[`lane${l.n}_mute`].v && (!anySolo || P[`lane${l.n}_solo`].v);
       const step = ((l.cropStart * 4 + pos) * 4 - l.nudge + l.loop.bars * 64) % (l.loop.bars * 16);
       const a = audible ? l.ampAt(step) * lin(P[`lane${l.n}_vol`].v) : 0;
       l.level = Math.max(a, l.level * .86); sum += a * a; setMeter($(".meter", l.row), l.level, l);

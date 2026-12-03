@@ -28,7 +28,7 @@ namespace mania
         float gainDb = 0.0f;
         float pan = 0.0f;           // -1 .. 1
         float filter = 0.0f;        // -1 (LP) .. 0 (off) .. 1 (HP)
-        bool audible = true;        // after mute / solo
+        bool audible = true;        // after mute / solo / master and launch quantise (3 ms ramp)
         int transients = 0;         // 0 OFF, 1 S, 2 M, 3 L
         float trim = 50.0f;         // 0 .. 100 %
         float swing = 0.0f;         // 0 .. 1 (1 = triplet shuffle on 16ths)
@@ -115,6 +115,7 @@ namespace mania
 
         juce::dsp::StateVariableTPTFilter<float> filter;
         juce::SmoothedValue<float> gainL, gainR;
+        float runGain = 1.0f, runStep = 1.0f / 132.0f;
 
         std::atomic<float> meterPeak { 0.0f };
         std::atomic<float> playhead { -1.0f };

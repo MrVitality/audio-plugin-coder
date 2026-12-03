@@ -18,6 +18,8 @@ namespace ParameterIDs
     inline constexpr const char* fillEvery  = "fill_every";   // Off, 4 bars, 8 bars
     inline constexpr const char* fillStyle  = "fill_style";   // Swap, Drop, Roll
     inline constexpr const char* energy     = "energy";       // 0..100 macro: lanes drop out as it goes down
+    inline constexpr const char* launchQ    = "launch_q";     // lane start / stop quantise: Off, 1 beat, 1/2/4 bars
+    inline constexpr const char* masterPlay = "master_play";  // master start / stop for all lanes (quantised)
 
     // Per-lane suffixes: lane{N}_{suffix}, N = 1..9
     inline constexpr const char* laneVol    = "vol";

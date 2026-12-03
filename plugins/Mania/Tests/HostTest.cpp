@@ -240,6 +240,71 @@ int main (int argc, char** argv)
         check (peak <= 0.967f, "LIMIT keeps peaks at -0.3 dBFS (" + juce::String (peak, 3) + ")");
     }
 
+    // Launch quantise (1 bar): a master stop mid-bar waits for the bar line; MIDI A2 on a later bar
+    // line starts every lane on that exact sample.
+    if (std::getenv ("SKIP_LAUNCH") == nullptr)
+    {
+        juce::AudioProcessorParameter *masterPlay = nullptr, *quant = nullptr;
+        for (auto* prm : plugin->getParameters())
+        {
+            const auto name = prm->getName (64);
+            if (name == "Master Start/Stop")   masterPlay = prm;
+            if (name == "Start/Stop Quantise") quant = prm;
+        }
+        check (masterPlay != nullptr && quant != nullptr, "start / stop parameters exposed");
+        if (masterPlay != nullptr && quant != nullptr)
+        {
+            quant->setValueNotifyingHost (2.0f / 4.0f);   // "1 Bar"
+            const double bps = playHead.bpm / 60.0 / sr;
+            const double rampBeats = 0.003 * playHead.bpm / 60.0;
+
+            // Process until 'untilPpq', noting where the output is loud. 'noteAt' >= 0 puts a MIDI
+            // A2 note-on on the exact sample of that beat position.
+            auto record = [&] (double untilPpq, double& firstLoud, double& lastLoud, double noteAt)
+            {
+                firstLoud = lastLoud = -1.0;
+                while (playHead.ppq < untilPpq)
+                {
+                    midi.clear();
+                    if (noteAt >= 0.0)
+                    {
+                        const int k = (int) std::ceil ((noteAt - playHead.ppq) / bps - 1.0e-6);
+                        if (k >= 0 && k < block)
+                            midi.addEvent (juce::MidiMessage::noteOn (1, 57, (juce::uint8) 100), k);
+                    }
+                    buffer.clear();
+                    plugin->processBlock (buffer, midi);
+                    for (int i = 0; i < block; ++i)
+                        if (std::abs (buffer.getSample (0, i)) > 1.0e-6f || std::abs (buffer.getSample (1, i)) > 1.0e-6f)
+                        {
+                            const double p = playHead.ppq + i * bps;
+                            if (firstLoud < 0.0) firstLoud = p;
+                            lastLoud = p;
+                        }
+                    playHead.ppq += block * bps;
+                }
+                midi.clear();
+            };
+
+            double first = 0.0, last = 0.0;
+            playHead.ppq = 401.3;                  // jump to the middle of the bar 400..404
+            record (401.8, first, last, -1.0);
+            check (last > 401.7, "playing before the stop");
+
+            masterPlay->setValueNotifyingHost (0.0f);   // master stop at ~401.8: due on 404
+            record (407.0, first, last, -1.0);
+            std::printf ("    master stop asked at beat 401.8, last sound at beat %.4f\n", last);
+            check (last > 403.9 && last < 404.0 + rampBeats + 1.0e-3, "master stop waits for the bar line, then stops on it");
+
+            record (409.0, first, last, 408.0);   // MIDI A2 exactly on bar line 408
+            std::printf ("    MIDI A2 on beat 408.0000, first sound at beat %.4f\n", first);
+            check (first >= 408.0 - 1.0e-9 && first < 408.0 + 1.0e-3, "MIDI A2 on the bar starts the lanes on that sample");
+
+            for (int k = 0; k < 10; ++k) { pump (20); runSeconds (0.05, peak); }
+            check (masterPlay->getValue() > 0.5f, "MIDI A2 switches the Master Start/Stop parameter back on");
+        }
+    }
+
     // Performance FX by MIDI (held notes): C4 stutter. Still sound while held; normal again after.
     if (std::getenv ("SKIP_FX") == nullptr)
     {
@@ -307,13 +372,13 @@ int main (int argc, char** argv)
 
     // Master volume parameter works
     for (auto* p : plugin->getParameters())
-        if (p->getName (32).startsWithIgnoreCase ("Master"))
+        if (p->getName (32) == "Master")
             p->setValueNotifyingHost (0.0f);   // -60 dB = silent
     runSeconds (0.2, peak);                     // let the 20 ms gain ramp finish
     runSeconds (1.0, peak);
     check (peak < 0.01f, "Master at -inf silences the output (peak " + juce::String (peak, 4) + ")");
     for (auto* p : plugin->getParameters())
-        if (p->getName (32).startsWithIgnoreCase ("Master"))
+        if (p->getName (32) == "Master")
             p->setValueNotifyingHost (p->getDefaultValue());
 
     // Transport stop -> silence (after a 10 ms fade)

@@ -36,7 +36,7 @@ juce_add_plugin(Mania
     FORMATS ${MANIA_FORMATS}
     PRODUCT_NAME "Mania"
     BUNDLE_ID com.manixentertainment.mania
-    VERSION 0.2.0
+    VERSION 0.3.0
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
@@ -125,6 +125,7 @@ target_sources(ManiaTests PRIVATE
     Tests/EngineTests.cpp
     Tests/SessionTests.cpp
     Tests/FeatureTests.cpp
+    Tests/LaunchTests.cpp
     Source/Parameters.cpp
     Source/session/ManiaSession.cpp
     ${MANIA_CORE_SOURCES}

@@ -18,13 +18,13 @@ namespace
 
     juce::StringArray toggleIds()
     {
-        juce::StringArray ids { ID::keyOn, ID::limiterOn };
+        juce::StringArray ids { ID::keyOn, ID::limiterOn, ID::masterPlay };
         for (int i = 0; i < ID::numLanes; ++i)
             ids.addArray ({ ID::lane (i, ID::laneMute), ID::lane (i, ID::laneSolo), ID::lane (i, ID::laneLock) });
         return ids;
     }
 
-    juce::StringArray comboIds() { return { ID::keyRoot, ID::keyScale, ID::transients, ID::fillEvery, ID::fillStyle }; }
+    juce::StringArray comboIds() { return { ID::keyRoot, ID::keyScale, ID::transients, ID::fillEvery, ID::fillStyle, ID::launchQ }; }
 
     const char* mimeFor (const juce::String& file)
     {
@@ -398,20 +398,26 @@ void ManiaAudioProcessorEditor::timerCallback()
     o->setProperty ("fx", juce::String (mania::PerformanceFX::name (processor.performanceFx.getActiveMode())));
     webView->emitEventIfBrowserIsVisible ("hostInfo", juce::var (o));
 
-    // Meters + playheads
+    // Meters + playheads + start / stop state ("on": heard now, "wait": a start / stop is queued)
+    const auto playingBits = processor.getLaunchPlayingBits(), waitingBits = processor.getLaunchWaitingBits();
     juce::Array<juce::var> lanes;
-    for (auto& p : processor.lanePlayers)
+    for (int i = 0; i < (int) processor.lanePlayers.size(); ++i)
     {
+        auto& p = processor.lanePlayers[(size_t) i];
         auto* l = new juce::DynamicObject();
         l->setProperty ("level", p.takeMeterPeak());
         const float ph = p.getPlayhead();
         l->setProperty ("play", ph >= 0.0f ? juce::var (ph) : juce::var());
+        l->setProperty ("on", (playingBits >> i & 1u) != 0);
+        l->setProperty ("wait", (waitingBits >> i & 1u) != 0);
         lanes.add (juce::var (l));
     }
     const auto [ml, mr] = processor.takeMasterPeaks();
     auto* m = new juce::DynamicObject();
     m->setProperty ("lanes", lanes);
     m->setProperty ("master", juce::Array<juce::var> { ml, mr });
+    m->setProperty ("masterOn", (playingBits >> ManiaAudioProcessor::masterChannel & 1u) != 0);
+    m->setProperty ("masterWait", (waitingBits >> ManiaAudioProcessor::masterChannel & 1u) != 0);
     webView->emitEventIfBrowserIsVisible ("meters", juce::var (m));
 
     // Lanes / session only when something changed

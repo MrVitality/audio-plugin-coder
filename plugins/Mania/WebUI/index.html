@@ -208,6 +208,18 @@ button { font: inherit; color: inherit; background: none; border: none; cursor: 
 .fxpads .pad small { font-family: var(--f-body); font-size: 9px; color: var(--muted); letter-spacing: 0; }
 .fxpads .pad.on small { color: var(--text-strong); }
 .mi.dim { color: var(--muted); cursor: default; }
+/* v0.3: start / stop quantise */
+.frow { display: flex; align-items: center; gap: 4px; }
+.frow .caret { width: 66px; justify-content: space-between; padding: 0 8px; }
+.launchcol { display: flex; flex-direction: column; gap: 4px; }
+.launchcol .btn { height: 24px; width: 78px; padding: 0 8px; }
+#master_play { justify-content: flex-start; }
+#master_play svg { flex: none; }
+#master_play.stopped { color: var(--accent-2); border-color: var(--accent); }
+#launch_q { justify-content: space-between; }
+#launch_q b { font-weight: 600; color: var(--muted); margin-right: 2px; }
+@keyframes waitblink { 50% { background: transparent; border-color: var(--accent-2); color: var(--text-strong); } }
+.btn.wait { animation: waitblink .5s steps(1) infinite; }
 .mi .x { color: var(--accent-2); }
 </style>
 </head>
@@ -253,19 +265,20 @@ button { font: inherit; color: inherit; background: none; border: none; cursor: 
       </div>
       <div class="fcol">
         <span class="lbl" title="A 1-bar fill on the drum lanes at the end of every 4 or 8 bars">Fill</span>
-        <div class="seg" id="fill_every">
-          <button class="btn on" data-v="0">Off</button><button class="btn" data-v="1">4</button><button class="btn" data-v="2">8</button>
-        </div>
-      </div>
-      <div class="fcol">
-        <span class="lbl">Style</span>
-        <div class="seg" id="fill_style">
-          <button class="btn on" data-v="0" title="Drum lanes switch to their alternate loop">Swap</button><button class="btn" data-v="1" title="The kick drops out">Drop</button><button class="btn" data-v="2" title="Beats 3-4 stutter in 8ths, then 16ths">Roll</button>
+        <div class="frow">
+          <div class="seg" id="fill_every">
+            <button class="btn on" data-v="0">Off</button><button class="btn" data-v="1">4</button><button class="btn" data-v="2">8</button>
+          </div>
+          <button class="btn caret" id="fill_style" title="Fill style: Swap (drum lanes switch to their alternate loop), Drop (the kick drops out), Roll (beats 3-4 stutter)">Swap</button>
         </div>
       </div>
       <div id="energy" title="ENERGY: turn down and lanes drop out, tops and vocals first, kick last"></div>
     </div>
     <div class="spacer"></div>
+    <div class="launchcol">
+      <button class="btn" id="master_play" title="Stop / start every lane on the next beat or bar line (MIDI A2)">Stop</button>
+      <button class="btn caret" id="launch_q" title="Start / stop quantise: lanes start and stop on the next beat or bar line (M, S, Stop / Start, MIDI). Off = straight away">1 Bar</button>
+    </div>
     <div class="spingroups">
       <button class="btn" id="btn_spin_drums" title="Re-roll the unlocked drum lanes (MIDI C#1)">Drums</button>
       <button class="btn" id="btn_spin_music" title="Re-roll the unlocked bass, lead and vocal lanes (MIDI D1)">Music</button>
