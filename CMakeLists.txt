@@ -2,6 +2,10 @@ cmake_minimum_required(VERSION 3.22)
 project(APC_System VERSION 1.0.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# Objective-C++ (.mm) files take their standard from these once a subproject enables OBJCXX
+# (Visage does on macOS); without them JUCE's VST3 helper builds with the compiler default (< C++17).
+set(CMAKE_OBJCXX_STANDARD 20)
+set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 
 # ============================================
 # OPTIONAL FEATURES
