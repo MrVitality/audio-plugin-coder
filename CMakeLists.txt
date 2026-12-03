@@ -2,8 +2,6 @@ cmake_minimum_required(VERSION 3.22)
 project(APC_System VERSION 1.0.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
-# Objective-C++ (.mm) files take their standard from these once a subproject enables OBJCXX
-# (Visage does on macOS); without them JUCE's VST3 helper builds with the compiler default (< C++17).
 set(CMAKE_OBJCXX_STANDARD 20)
 set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 
@@ -11,6 +9,15 @@ set(CMAKE_OBJCXX_STANDARD_REQUIRED ON)
 # OPTIONAL FEATURES
 # ============================================
 option(APC_ENABLE_VISAGE "Enable Visage UI framework support" OFF)
+
+# Visage enables OBJC/OBJCXX inside its own subdirectory on macOS. Once enabled, every .mm file in
+# the build (including JUCE's VST3 helper in each plugin) compiles as OBJCXX, but the per-language
+# standard flags only exist in the directory that enabled it, so the helper builds with the compiler
+# default (< C++17). Enabling the languages here, at the top, makes the C++20 flags reach every target.
+if(APPLE AND APC_ENABLE_VISAGE)
+    enable_language(OBJC)
+    enable_language(OBJCXX)
+endif()
 
 # ============================================
 # PLATFORM DETECTION
