@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<installer-gui-script minSpecVersion="2">
+    <title>Mania @VERSION@</title>
+    <organization>com.manixentertainment</organization>
+    <welcome file="welcome.html" mime-type="text/html"/>
+    <conclusion file="conclusion.html" mime-type="text/html"/>
+    <options customize="allow" require-scripts="false" hostArchitectures="arm64,x86_64"/>
+    <domains enable_anywhere="false" enable_currentUserHome="false" enable_localSystem="true"/>
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="10.15"/>
+        </allowed-os-versions>
+    </volume-check>
+    <choices-outline>
+        <line choice="vst3"/>
+        <line choice="au"/>
+        <line choice="app"/>
+    </choices-outline>
+    <choice id="vst3" title="VST3 plug-in" description="For Ableton Live, Bitwig, Reaper, Cubase and other VST3 hosts. Installs to /Library/Audio/Plug-Ins/VST3.">
+        <pkg-ref id="com.manixentertainment.mania.vst3"/>
+    </choice>
+    <choice id="au" title="Audio Unit" description="For Logic Pro, GarageBand and Ableton Live. Installs to /Library/Audio/Plug-Ins/Components.">
+        <pkg-ref id="com.manixentertainment.mania.au"/>
+    </choice>
+    <choice id="app" title="Standalone app" description="Plays Mania without a DAW. Installs to /Applications.">
+        <pkg-ref id="com.manixentertainment.mania.app"/>
+    </choice>
+    <pkg-ref id="com.manixentertainment.mania.vst3" version="@VERSION@">mania-vst3.pkg</pkg-ref>
+    <pkg-ref id="com.manixentertainment.mania.au" version="@VERSION@">mania-au.pkg</pkg-ref>
+    <pkg-ref id="com.manixentertainment.mania.app" version="@VERSION@">mania-app.pkg</pkg-ref>
+</installer-gui-script>

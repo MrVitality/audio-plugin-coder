@@ -1,6 +1,6 @@
 # Mania — User Manual
 
-**Manix Entertainment** · Version 0.3.0 · Windows VST3 · macOS VST3 / AU (test builds)
+**Manix Entertainment** · Version 0.3.0 · Windows VST3 · macOS VST3 / AU
 
 Mania builds a full groove out of the sample packs you already own. Point it at a pack, and it sorts every loop into nine lanes, locks them to your project tempo and key, and plays them together. Hit **SPIN** until it grooves, **LOCK** what you like, and **DRAG** the loops straight onto your Live tracks.
 
@@ -8,19 +8,26 @@ Mania builds a full groove out of the sample packs you already own. Point it at 
 
 ## 1. Install
 
-1. Copy `Mania.vst3` into `C:\Program Files\Common Files\VST3\`. The build script does this for you when it runs as administrator.
-2. In Ableton Live 12, open **Settings → Plug-Ins** and click **Rescan**. Check that **Use VST3 Plug-In System Folders** is turned on.
-3. Mania appears under **Plug-Ins → VST3 → Manix Entertainment → Mania**.
+### Windows
+
+1. Run **Mania-<version>-Windows-Setup.exe** and follow the steps. It installs the VST3 plug-in to `C:\Program Files\Common Files\VST3\`, and (optionally) the standalone app and this manual to `C:\Program Files\Manix Entertainment\Mania\`, with Start menu shortcuts.
+2. If Windows SmartScreen says "Windows protected your PC", click **More info → Run anyway**. The installer isn't code-signed yet.
+3. In Ableton Live 12, open **Settings → Plug-Ins**, turn on **Use VST3 Plug-In System Folders** and click **Rescan**.
+4. Mania appears under **Plug-Ins → VST3 → Manix Entertainment → Mania**.
+
+To remove Mania, use **Settings → Apps → Installed apps → Mania → Uninstall** (or **Uninstall Mania** in the Start menu).
 
 Mania is an **instrument**. Put it on a MIDI track. It needs no MIDI notes: it plays whenever Live's transport plays, or whenever **PREVIEW** is on.
 
-### macOS (test builds)
+### macOS
 
-1. Unzip `Mania-macOS.zip` and double-click **Install Mania.command**. It copies Mania into `~/Library/Audio/Plug-Ins/VST3` and `Components` (AU), puts the standalone app in Applications, and clears macOS's download quarantine.
-2. If macOS says the file "can't be opened", right-click it, choose **Open**, then click **Open** again.
-3. In Live, rescan plug-ins. Mania appears under **Plug-Ins → VST3** and **Audio Units → Manix Entertainment**.
+1. Open **Mania-<version>-macOS.dmg** and double-click **Install Mania.pkg**. It installs the VST3 and Audio Unit into `/Library/Audio/Plug-Ins` and the standalone app into Applications. Click **Customize** to leave any of them out. It asks for your Mac password.
+2. The installer isn't notarised by Apple yet, so macOS warns the first time:
+   - **macOS 15 or later:** click **Done**, open **System Settings → Privacy & Security**, click **Open Anyway** next to "Install Mania.pkg", then **Open**.
+   - **macOS 14 or earlier:** right-click the installer, choose **Open**, then **Open** again.
+3. In Live, rescan plug-ins. Mania appears under **Plug-Ins → VST3** and **Audio Units → Manix Entertainment**. In Logic or GarageBand: **AU Instruments → Manix Entertainment → Mania**.
 
-These builds work on macOS 10.15 or later, on both Apple Silicon and Intel. They aren't notarised by Apple yet, which is why step 2 can be needed.
+Works on macOS 10.15 or later, on both Apple Silicon and Intel. The installer also removes copies that earlier test builds put in your own Library, so Live doesn't list Mania twice.
 
 ## 2. Quick start (Ableton Live 12)
 
@@ -259,7 +266,7 @@ Tip: put C1 at the start of every 8th bar in a MIDI clip and the groove changes 
 
 | Problem | Fix |
 |---|---|
-| Mania isn't in Live | Rescan plug-ins (Settings → Plug-Ins). Check `Mania.vst3` is in `C:\Program Files\Common Files\VST3\` |
+| Mania isn't in Live | Rescan plug-ins (Settings → Plug-Ins). Check `Mania.vst3` is in `C:\Program Files\Common Files\VST3\` (macOS: `/Library/Audio/Plug-Ins/VST3`) and that **Use VST3 Plug-In System Folders** is on |
 | No sound | Press Play in Live. Mania follows Live's transport. Check MASTER, STOP / START, mute/solo, and that lanes show loops |
 | A lane is empty | No file in your packs is named for that lane type. Change the lane type or add a pack |
 | "Loop missing" | The pack was moved or renamed. Add it again, or spin |

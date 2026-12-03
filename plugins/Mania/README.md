@@ -14,11 +14,18 @@ From the repo root (Windows, PowerShell):
 powershell -ExecutionPolicy Bypass -File .\scripts\build-and-install.ps1 -PluginName Mania -SkipTests
 ```
 
-## macOS test builds
+## Installers
 
-The GitHub Actions workflow `.github/workflows/mania-macos.yml` builds a universal (Apple Silicon + Intel) VST3, AU and Standalone on a macOS runner. The builds are ad-hoc signed and not notarised. It runs on pushes that touch `plugins/Mania/**`, or by hand from the Actions tab ("Mania macOS"). On a fork, Actions must first be enabled in the repository's Actions tab.
+The GitHub Actions workflow `.github/workflows/mania-installers.yml` builds both installers and tests each one by installing (and on Windows, uninstalling) it on the runner. It runs on pushes that touch `plugins/Mania/**`, or by hand from the Actions tab ("Mania installers"). The version comes from `VERSION` in `CMakeLists.txt`.
 
-Download the `Mania-macOS` artifact. Testers unzip it and double-click `Install Mania.command`: see `Installer/macOS/README-macOS.txt`. Notarised installers need an Apple Developer ID.
+| Artifact | What | Made by |
+|---|---|---|
+| `Mania-Windows-Installer` | `Mania-<version>-Windows-Setup.exe`: VST3 (Common Files), optional Standalone + manual, Start menu, uninstaller, WebView2 check | Inno Setup, `Installer/Windows/Mania.iss` |
+| `Mania-macOS-Installer` | `Mania-<version>-macOS.dmg`: `Install Mania.pkg` (VST3, AU, Standalone as separate choices; universal), Read Me, manual | `Installer/macOS/build-pkg.sh` (pkgbuild + productbuild + hdiutil) |
+
+`Installer/make-docs.py` turns `Documentation/USER_MANUAL.md` into HTML and gathers the third-party licence notices for both.
+
+Neither installer is code-signed yet, so SmartScreen (Windows) and Gatekeeper (macOS) warn the first time. Before selling: sign the Windows setup and plug-in with a code-signing certificate, and sign the macOS bundles with a Developer ID Application certificate, the pkg with a Developer ID Installer certificate, then notarise and staple.
 
 ## Layout
 

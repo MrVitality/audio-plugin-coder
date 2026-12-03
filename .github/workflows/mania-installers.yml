@@ -1,0 +1,172 @@
+name: Mania installers
+
+# Builds the Mania installers and checks each one by installing it on the runner:
+#   Windows: Mania-<version>-Windows-Setup.exe (Inno Setup)   -> artifact "Mania-Windows-Installer"
+#   macOS:   Mania-<version>-macOS.dmg with Install Mania.pkg  -> artifact "Mania-macOS-Installer"
+# Runs when Mania changes on a pushed branch, or by hand (Actions tab > Mania installers > Run workflow).
+# Not code-signed yet: Windows SmartScreen and macOS Gatekeeper warn the first time (see the Read Me files).
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "plugins/Mania/**"
+      - ".github/workflows/mania-installers.yml"
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install WebView2 SDK
+        shell: pwsh
+        run: ./scripts/install-webview2-sdk.ps1
+
+      - name: Version
+        shell: pwsh
+        run: |
+          $v = (Select-String -Path plugins/Mania/CMakeLists.txt -Pattern '^\s*VERSION\s+([0-9.]+)').Matches[0].Groups[1].Value
+          if (-not $v) { throw "No VERSION in plugins/Mania/CMakeLists.txt" }
+          "MANIA_VERSION=$v" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "Mania $v"
+
+      - name: Build VST3 + Standalone
+        shell: pwsh
+        run: |
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DAPC_ONLY_PLUGINS=Mania
+          cmake --build build --target Mania_VST3 Mania_Standalone
+
+      - name: Manual + notices
+        shell: pwsh
+        run: |
+          python -m pip install --quiet markdown
+          python plugins/Mania/Installer/make-docs.py build/mania-docs
+
+      - name: Build installer
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y }
+          $root = (Get-Location).Path
+          & $iscc "/DAppVersion=$env:MANIA_VERSION" `
+                  "/DArtefactsDir=$root\build\plugins\Mania\Mania_artefacts\Release" `
+                  "/DDocsDir=$root\build\mania-docs" `
+                  "/DOutputDir=$root\dist" `
+                  "$root\plugins\Mania\Installer\Windows\Mania.iss"
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed ($LASTEXITCODE)" }
+          Get-ChildItem dist
+
+      - name: Test install + uninstall
+        shell: pwsh
+        run: |
+          $setup = "dist\Mania-$env:MANIA_VERSION-Windows-Setup.exe"
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=install.log' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { Get-Content install.log; throw "Setup exit code $($p.ExitCode)" }
+          $vst3 = "$env:CommonProgramFiles\VST3\Mania.vst3\Contents\x86_64-win\Mania.vst3"
+          $app  = "$env:ProgramFiles\Manix Entertainment\Mania"
+          foreach ($f in @($vst3, "$app\Mania.exe", "$app\Mania User Manual.html", "$app\Third-party notices.txt", "$app\unins000.exe")) {
+            if (-not (Test-Path $f)) { Get-Content install.log; throw "Missing after install: $f" }
+            Write-Host "ok  $f"
+          }
+          $u = Start-Process "$app\unins000.exe" -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART' -Wait -PassThru
+          Start-Sleep -Seconds 3
+          if ($u.ExitCode -ne 0) { throw "Uninstall exit code $($u.ExitCode)" }
+          if (Test-Path "$env:CommonProgramFiles\VST3\Mania.vst3") { throw "VST3 still there after uninstall" }
+          Write-Host "Uninstall removed Mania"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mania-Windows-Installer
+          path: dist/Mania-*-Windows-Setup.exe
+          retention-days: 30
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Version
+        run: |
+          V=$(sed -n 's/^[[:space:]]*VERSION[[:space:]]*\([0-9.]*\).*/\1/p' plugins/Mania/CMakeLists.txt | head -1)
+          test -n "$V"
+          echo "MANIA_VERSION=$V" >> "$GITHUB_ENV"
+          echo "Mania $V"
+
+      - name: Configure (Xcode, universal, macOS 10.15+)
+        run: |
+          cmake -S . -B build -G Xcode \
+            -DAPC_ONLY_PLUGINS=Mania \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=10.15
+
+      - name: Build VST3, AU, Standalone, tests
+        run: |
+          cmake --build build --config Release --parallel 4 \
+            --target Mania_VST3 Mania_AU Mania_Standalone ManiaTests
+
+      - name: Unit tests
+        run: |
+          TESTS=$(find build -type f -name ManiaTests -perm -u+x | head -1)
+          echo "Running $TESTS"
+          "$TESTS"
+
+      - name: Ad-hoc sign
+        run: |
+          ART=$(find build -type d -name "Mania_artefacts" | head -1)/Release
+          echo "MANIA_ART=$ART" >> "$GITHUB_ENV"
+          for b in "$ART/VST3/Mania.vst3" "$ART/AU/Mania.component" "$ART/Standalone/Mania.app"; do
+            codesign --force --deep --sign - "$b"
+            codesign --verify --deep --strict "$b"
+            lipo -info "$(find "$b/Contents/MacOS" -type f | head -1)"
+          done
+
+      - name: Manual + notices
+        run: |
+          python -m pip install --quiet markdown
+          python plugins/Mania/Installer/make-docs.py build/mania-docs
+
+      - name: Build installer (.pkg in .dmg)
+        run: bash plugins/Mania/Installer/macOS/build-pkg.sh "$MANIA_ART" "$MANIA_VERSION" build/mania-docs dist
+
+      - name: Test install
+        run: |
+          pkgutil --payload-files "dist/Install Mania.pkg" | head -5 || true
+          sudo installer -pkg "dist/Install Mania.pkg" -target / -verboseR
+          for b in /Library/Audio/Plug-Ins/VST3/Mania.vst3 /Library/Audio/Plug-Ins/Components/Mania.component /Applications/Mania.app; do
+            test -d "$b" || { echo "Missing after install: $b"; exit 1; }
+            codesign --verify --deep --strict "$b"
+            echo "ok  $b"
+          done
+          hdiutil attach -nobrowse -readonly "dist/Mania-$MANIA_VERSION-macOS.dmg" -mountpoint /tmp/mania-dmg
+          ls -la /tmp/mania-dmg
+          hdiutil detach /tmp/mania-dmg
+
+      - name: Validate installed Audio Unit (auval)
+        continue-on-error: true
+        run: |
+          killall -9 AudioComponentRegistrar 2>/dev/null || true
+          sleep 3
+          auval -v aumu Mnia Mnix
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Mania-macOS-Installer
+          path: dist/Mania-*-macOS.dmg
+          retention-days: 30

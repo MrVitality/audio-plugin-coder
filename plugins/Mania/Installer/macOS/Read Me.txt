@@ -1,0 +1,31 @@
+MANIA FOR macOS
+===============
+
+Install
+1. Double-click "Install Mania.pkg" and follow the steps. It asks for your Mac password,
+   because plug-ins go in the shared /Library/Audio/Plug-Ins folders.
+2. Ableton Live: Settings > Plug-Ins > Rescan. Mania is an instrument: put it on a MIDI track.
+   Logic / GarageBand: AU Instruments > Manix Entertainment > Mania.
+
+If macOS won't open the installer
+This build is not yet signed and notarised by Apple, so macOS warns about it the first time.
+- macOS 15 (Sequoia) or later: double-click the installer, click Done, then open
+  System Settings > Privacy & Security, scroll down and click "Open Anyway" next to
+  "Install Mania.pkg". Enter your password, then click Open.
+- macOS 14 or earlier: right-click (or Control-click) the installer, choose Open, then Open again.
+
+What it installs (click Customize in the installer to leave any out)
+- Mania.vst3       /Library/Audio/Plug-Ins/VST3         (Ableton Live, Bitwig, Reaper, Cubase ...)
+- Mania.component  /Library/Audio/Plug-Ins/Components   (Logic, GarageBand, Live)
+- Mania.app        /Applications                        (standalone, needs no DAW)
+
+The installer also removes copies left in your own Library by earlier test builds, so Live
+doesn't list Mania twice.
+
+Works on Apple Silicon and Intel Macs, macOS 10.15 or newer.
+
+Uninstall
+Delete the three items above (Finder > Go > Go to Folder... and paste the folder path).
+
+Your exports go to ~/Music/Mania/Exports. Favourites and bans are kept in
+~/Library/Application Support/Mania.

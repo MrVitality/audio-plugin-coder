@@ -5,7 +5,7 @@
   "ui_framework": "webview",
   "complexity_score": 4,
   "created_at": "2026-12-02T00:00:00Z",
-  "last_modified": "2026-12-03T08:00:00Z",
+  "last_modified": "2026-12-03T05:30:00Z",
   "phase_history": [
     {
       "phase": "ideation",
@@ -69,5 +69,11 @@
     "last_backup": null,
     "rollback_available": false,
     "error_log": []
+  },
+  "distribution": {
+    "windows": "Inno Setup installer (Installer/Windows/Mania.iss), built + install/uninstall-tested by .github/workflows/mania-installers.yml",
+    "macos": "Install Mania.pkg in Mania-<version>-macOS.dmg (Installer/macOS/build-pkg.sh), universal, install-tested in CI",
+    "signed": false,
+    "notes": "Code signing (Windows) and Developer ID signing + notarisation (macOS) still needed before sale."
   }
 }
