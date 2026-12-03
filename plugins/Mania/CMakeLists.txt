@@ -106,8 +106,10 @@ set(MANIA_CORE_SOURCES
     Source/library/LoopInfo.cpp
     Source/library/LoopLibrary.cpp
     Source/library/LoopRatings.cpp
+    Source/library/KeyDetect.cpp
     Source/engine/LoopRenderer.cpp
     Source/engine/LanePlayer.cpp
+    Source/engine/MasterFX.cpp
 )
 target_sources(Mania PRIVATE ${MANIA_CORE_SOURCES})
 target_include_directories(Mania PRIVATE Source/third_party/signalsmith)
@@ -122,6 +124,7 @@ target_sources(ManiaTests PRIVATE
     Tests/NamingTests.cpp
     Tests/EngineTests.cpp
     Tests/SessionTests.cpp
+    Tests/FeatureTests.cpp
     Source/Parameters.cpp
     Source/session/ManiaSession.cpp
     ${MANIA_CORE_SOURCES}

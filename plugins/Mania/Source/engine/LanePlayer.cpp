@@ -22,9 +22,9 @@ namespace
         return s0 + (s1 - s0) * frac;
     }
 
-    void panGains (const LaneControls& c, float& l, float& r)
+    void panGains (const LaneControls& c, float& l, float& r, float extraGain = 1.0f)
     {
-        const float gain = c.audible ? juce::Decibels::decibelsToGain (c.gainDb, -59.9f) : 0.0f;
+        const float gain = c.audible ? juce::Decibels::decibelsToGain (c.gainDb, -59.9f) * extraGain : 0.0f;
         const float angle = (juce::jlimit (-1.0f, 1.0f, c.pan) + 1.0f) * juce::MathConstants<float>::pi * 0.25f;
         l = gain * std::cos (angle) * juce::MathConstants<float>::sqrt2;   // centre = unity
         r = gain * std::sin (angle) * juce::MathConstants<float>::sqrt2;
@@ -101,6 +101,23 @@ double LanePlayer::applySwing (double ppq, float swing, double secondsPerBeat, f
     return (eighth + u) / 4.0;
 }
 
+float LanePlayer::energyGain (float energy, float threshold)
+{
+    if (threshold <= 0.0f)
+        return 1.0f;
+    return juce::jlimit (0.0f, 1.0f, (energy - threshold) / 6.0f);
+}
+
+bool LanePlayer::chopStep (juce::uint32 seed, juce::int64 step, float amount, int numSteps, int& sourceStep)
+{
+    // The pattern repeats every 2 bars (32 sixteenths) so it grooves instead of sounding random.
+    auto h = seed ^ (juce::uint32) (((step % 32) + 32) % 32) * 0x9e3779b9u;
+    h ^= h >> 16; h *= 0x7feb352du; h ^= h >> 15; h *= 0x846ca68bu; h ^= h >> 16;
+    const float u = (float) (h & 0xffffu) / 65536.0f;
+    sourceStep = numSteps > 0 ? (int) ((h >> 16) % (juce::uint32) numSteps) : 0;
+    return u < amount;
+}
+
 LanePlayer::Mapped LanePlayer::map (const LaneSnapshot& s, const LaneControls& c, double ppq, double secondsPerBeat,
                                     bool allowFill)
 {
@@ -113,6 +130,24 @@ LanePlayer::Mapped LanePlayer::map (const LaneSnapshot& s, const LaneControls& c
     m.gain = swingGain;
     m.loop = s.loop.get();
     m.gateAllowed = s.gateAllowed;
+
+    // CHOP: some 16ths play a different 16th of the (cropped) loop, with 2 ms edges where it jumps.
+    if (c.chop > 0.0f)
+    {
+        const int numSteps = juce::jlimit (1, s.loop->bars, s.cropLen) * 16;
+        const double x = beat * 4.0;
+        const auto step = (juce::int64) std::floor (x);
+        const double into = x - (double) step;                                    // 0..1 of the 16th
+        const double edge = juce::jmax (1e-4, 0.002 / (secondsPerBeat / 4.0));   // 2 ms, in 16ths
+        int src = 0, unused = 0;
+        const bool chopped = chopStep (s.chopSeed, step, c.chop, numSteps, src);
+        if (chopped || chopStep (s.chopSeed, step - 1, c.chop, numSteps, unused))
+            m.gain *= (float) juce::jmin (1.0, into / edge);                       // jump in
+        if (chopped || chopStep (s.chopSeed, step + 1, c.chop, numSteps, unused))
+            m.gain *= (float) juce::jmin (1.0, (1.0 - into) / edge);               // jump out
+        if (chopped)
+            beat = (src + into) / 4.0;                                             // readPosition adds the crop
+    }
 
     if (allowFill && c.fillEvery > 0 && s.isDrum)
     {
@@ -235,7 +270,8 @@ void LanePlayer::process (juce::AudioBuffer<float>& out, int start, int numSampl
     }
 
     float targetL, targetR;
-    panGains (c, targetL, targetR);
+    const float energy = current != nullptr ? energyGain (c.energy, current->energyThreshold) : 1.0f;
+    panGains (c, targetL, targetR, energy);
     gainL.setTargetValue (targetL);
     gainR.setTargetValue (targetR);
 

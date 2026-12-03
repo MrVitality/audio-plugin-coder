@@ -18,6 +18,8 @@ namespace mania
     constexpr int midiSpinMusic = 38;     // D1
     constexpr int midiMuteFirst = 48;     // C2 .. G#2: toggle mute, lanes 1-9
     constexpr int midiRespinFirst = 60;   // C3 .. G#3: re-spin lanes 1-9
+    constexpr int numSlots = 4;           // groove slots A-D
+    constexpr int maxHistory = 32;        // SPIN history
 
     enum class SpinGroup { all, drums, music };
 
@@ -46,6 +48,30 @@ namespace mania
         void setNudge (int lane, int steps);
         void addPack (const juce::File& folderOrZip);
         void newSession();
+        void setReverse (int lane, bool);
+        void setOctave (int lane, int octaves);          // -1, 0, +1
+        void setOwnOutput (int lane, bool);              // multi-out
+        void stepLoop (int lane, int direction);         // <  > : previous / next loop of the lane's type
+
+        /** Groove slots A-D: store keeps what the lanes play (loops, types, edits); recall brings it back
+            (one undo step). Slots are saved with the session. */
+        void storeSlot (int slot);
+        bool recallSlot (int slot);
+        void clearSlot (int slot);
+        bool isSlotStored (int slot) const;
+
+        /** SPIN history: step back / forward through earlier spins (one undo step each). */
+        bool historyStep (int direction);
+        int getHistoryPosition() const noexcept { return historyPos; }
+        int getHistoryLength() const noexcept   { return (int) history.size(); }
+
+        /** Build around my loop: plays the user's own file on its lane, LOCKs it, sets KEY from it and
+            spins the rest around it. The file is scanned in the background first. */
+        void buildAround (const juce::File& audioFile);
+
+        /** Banned loops (for the unban list) and unbanning one. */
+        juce::var getBannedJson() const;
+        void unban (const juce::String& loopId);
 
         //==============================================================================
         // Files
@@ -56,6 +82,9 @@ namespace mania
 
         /** Renders lanes to WAV in Music/Mania/Exports/<session>. skipSilent: leave out muted / non-solo lanes. */
         juce::Array<juce::File> exportLanes (const juce::Array<int>& lanes, bool skipSilent);
+
+        /** DRAG MIX: every audible lane mixed to one WAV (ENERGY and MASTER applied, no send effects). */
+        juce::File exportMix();
         juce::File getExportFolder() const;
         juce::File getLoopFile (int lane) const;    // for "Show in Explorer"
 
@@ -92,17 +121,25 @@ namespace mania
         KeySettings keySettings() const;
         bool laneLocked (int i) const;
         LaneControls laneControls (int i, bool forExport) const;
+        juce::String exportDescriptor (int i, const LaneSnapshot&, const LaneControls&) const;
+        float energyThresholdFor (int lane) const;
+        void spinLanes (SpinGroup);                       // no undo transaction of its own
+        juce::ValueTree captureLanes() const;
+        void applyLanes (const juce::ValueTree& lanes);    // into the current undo transaction
+        void pushHistory();
+        void completeBuildAround (const LoopInfo&);
+        void writeWav (const juce::File&, const juce::AudioBuffer<float>&, double sampleRate) const;
 
         std::optional<LoopInfo> pickLoop (const std::vector<LoopInfo>& pool, LoopType, const std::set<juce::String>& avoid);
         void assignLane (int i, const std::vector<LoopInfo>& pool, std::set<juce::String>& takenThisSpin);
         void drainMidi();
         void refreshLane (int i);
         void refreshAllLanes();
-        void requestRender (const LoopInfo&, int semitones, const juce::String& key);
+        void requestRender (const LoopInfo&, int semitones, bool reversed, const juce::String& key);
         void publish (int i, LaneSnapshotPtr);
         void purgeGraveyard();
         void changed() { ++version; }
-        juce::String renderKey (const LoopInfo&, int semitones) const;
+        juce::String renderKey (const LoopInfo&, int semitones, bool reversed) const;
         void syncPacksToLibrary();
         static juce::ValueTree createDefaultState();
         juce::String sessionName() const;
@@ -145,6 +182,10 @@ namespace mania
         std::atomic<int> version { 0 };
         juce::StringArray toasts;
         int lastPoolSize = 0;
+
+        std::vector<juce::ValueTree> history;             // LANES after each spin (memory only)
+        int historyPos = -1;
+        juce::String pendingBuildAround;                  // file id waiting for its scan
 
         JUCE_DECLARE_WEAK_REFERENCEABLE (ManiaSession)
         JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ManiaSession)

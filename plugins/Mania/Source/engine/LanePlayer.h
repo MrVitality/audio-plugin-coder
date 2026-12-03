@@ -16,6 +16,8 @@ namespace mania
         bool gateAllowed = false;   // false for KICK / BASS / LEAD / VOCAL lanes
         bool isDrum = false;        // KICK / HATS / CLAP / PERC / TOPS: takes part in fills
         bool isKick = false;        // FILL "drop" mutes this lane
+        float energyThreshold = 0.0f; // ENERGY below this (0..100) fades the lane out; 0 = always plays
+        juce::uint32 chopSeed = 0;  // CHOP pattern (changes with the loop)
     };
 
     using LaneSnapshotPtr = std::shared_ptr<const LaneSnapshot>;
@@ -32,6 +34,8 @@ namespace mania
         float swing = 0.0f;         // 0 .. 1 (1 = triplet shuffle on 16ths)
         int fillEvery = 0;          // 0 = off, else phrase length in bars (4 or 8)
         int fillStyle = 0;          // 0 swap, 1 drop (kick), 2 roll
+        float chop = 0.0f;          // 0 .. 1: share of 16ths replaced by other slices of the loop
+        float energy = 100.0f;      // ENERGY macro, 0 .. 100 (100 = every lane plays)
     };
 
     struct Transport
@@ -59,6 +63,10 @@ namespace mania
         float takeMeterPeak() noexcept       { return meterPeak.exchange (0.0f); }
         float getPlayhead() const noexcept   { return playhead.load(); }
 
+        /** Multi-out: when on (and the host has the lane's output enabled), the lane leaves the main mix. */
+        void setOwnOutput (bool on) noexcept  { ownOutput.store (on); }
+        bool hasOwnOutput() const noexcept    { return ownOutput.load(); }
+
         /** Renders 'cropLen' bars exactly as the lane sounds (for DRAG export). */
         static juce::AudioBuffer<float> renderOffline (const LaneSnapshot&, const LaneControls&);
 
@@ -84,6 +92,12 @@ namespace mania
         };
         static Mapped map (const LaneSnapshot&, const LaneControls&, double ppq, double secondsPerBeat, bool allowFill);
         static float holdSecondsFor (int transients, float trim);
+
+        /** ENERGY: lane gain 0..1 for an energy amount and the lane's threshold (6-point fade). */
+        static float energyGain (float energy, float threshold);
+
+        /** CHOP: is 16th 'step' replaced, and by which slice (0 .. numSteps-1)? Deterministic. */
+        static bool chopStep (juce::uint32 seed, juce::int64 step, float amount, int numSteps, int& sourceStep);
         static void filterSettings (float value, bool& bypass, bool& highPass, float& cutoffHz);
 
     private:
@@ -104,5 +118,6 @@ namespace mania
 
         std::atomic<float> meterPeak { 0.0f };
         std::atomic<float> playhead { -1.0f };
+        std::atomic<bool> ownOutput { false };
     };
 }

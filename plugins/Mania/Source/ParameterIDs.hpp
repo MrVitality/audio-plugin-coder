@@ -17,6 +17,7 @@ namespace ParameterIDs
     inline constexpr const char* limiterOn  = "limiter_on";
     inline constexpr const char* fillEvery  = "fill_every";   // Off, 4 bars, 8 bars
     inline constexpr const char* fillStyle  = "fill_style";   // Swap, Drop, Roll
+    inline constexpr const char* energy     = "energy";       // 0..100 macro: lanes drop out as it goes down
 
     // Per-lane suffixes: lane{N}_{suffix}, N = 1..9
     inline constexpr const char* laneVol    = "vol";
@@ -26,6 +27,9 @@ namespace ParameterIDs
     inline constexpr const char* laneSolo   = "solo";
     inline constexpr const char* laneLock   = "lock";
     inline constexpr const char* laneSwing  = "swing";
+    inline constexpr const char* laneChop   = "chop";
+    inline constexpr const char* laneVerb   = "verb";
+    inline constexpr const char* laneDelay  = "delay";
 
     /** laneIndex is 0-based; the id uses the 1-based lane number. */
     inline juce::String lane (int laneIndex, const char* suffix)

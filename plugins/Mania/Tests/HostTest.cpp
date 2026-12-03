@@ -104,8 +104,10 @@ int main (int argc, char** argv)
     if (plugin == nullptr)
         return 1;
 
-    check (plugin->getParameters().size() >= 72 && plugin->getParameters().size() < 80,
+    check (plugin->getParameters().size() >= 100 && plugin->getParameters().size() < 110,
            "parameters exposed: " + juce::String (plugin->getParameters().size()));
+    check (plugin->getBusCount (false) == 10, "outputs: main mix + 9 lane outputs (" + juce::String (plugin->getBusCount (false)) + ")");
+    check (plugin->getBus (false, 0)->isEnabled() && ! plugin->getBus (false, 1)->isEnabled(), "lane outputs off by default");
 
     TestPlayHead playHead;
     plugin->setPlayHead (&playHead);
@@ -117,6 +119,7 @@ int main (int argc, char** argv)
 
     juce::AudioBuffer<float> buffer (2, block);
     juce::MidiBuffer midi;
+    bool sawNonFinite = false;
     auto runSeconds = [&] (double seconds, float& peak)
     {
         peak = 0.0f;
@@ -126,6 +129,14 @@ int main (int argc, char** argv)
             buffer.clear();
             plugin->processBlock (buffer, midi);
             peak = juce::jmax (peak, buffer.getMagnitude (0, 0, block), buffer.getMagnitude (1, 0, block));
+            for (int ch = 0; ch < 2; ++ch)
+                for (int i = 0; i < block; ++i)
+                    if (! std::isfinite (buffer.getSample (ch, i)))
+                    {
+                        if (! sawNonFinite)
+                            std::printf ("    !! non-finite sample (block %d, ch %d, i %d)\n", b, ch, i);
+                        sawNonFinite = true;
+                    }
             if (playHead.playing)
                 playHead.ppq += block * playHead.bpm / 60.0 / sr;
             if (b % 4 == 0)
@@ -226,6 +237,46 @@ int main (int argc, char** argv)
         juce::String windows;
         for (int k = 0; k < 20; ++k) { pump (50); runSeconds (0.25, peak); if (k >= 12) windows << juce::String (peak, 2) << " "; }
         std::printf ("    peaks after MIDI spin, still 126 BPM: %s\n", windows.toRawUTF8());
+        check (peak <= 0.967f, "LIMIT keeps peaks at -0.3 dBFS (" + juce::String (peak, 3) + ")");
+    }
+
+    // Performance FX by MIDI (held notes): C4 stutter. Still sound while held; normal again after.
+    if (std::getenv ("SKIP_FX") == nullptr)
+    {
+        midi.addEvent (juce::MidiMessage::noteOn (1, 72, (juce::uint8) 100), 0);
+        runSeconds (1.0, peak);
+        midi.clear();
+        // (a repeated 16th can be a quiet one, so only "plays, below the ceiling" is checked)
+        check (peak > 0.0f && peak < 0.99f, "MIDI C4 held: stutter plays (peak " + juce::String (peak, 3) + ")");
+        midi.addEvent (juce::MidiMessage::noteOff (1, 72), 0);
+        runSeconds (0.2, peak);
+        midi.clear();
+        runSeconds (1.0, peak);
+        check (peak > 0.05f, "released: groove continues (peak " + juce::String (peak, 3) + ")");
+    }
+
+    // ENERGY at 0: only the kick lane remains (quieter, still sounding)
+    if (std::getenv ("SKIP_ENERGY") == nullptr)
+    {
+        juce::AudioProcessorParameter* energy = nullptr;
+        for (auto* p : plugin->getParameters())
+            if (p->getName (32) == "Energy")
+                energy = p;
+        check (energy != nullptr, "Energy parameter");
+        if (energy != nullptr)
+        {
+            float full = 0.0f, low = 0.0f;
+            runSeconds (2.0, full);
+            energy->setValueNotifyingHost (0.0f);
+            runSeconds (0.2, low);
+            runSeconds (2.0, low);
+            if (expectedLanes == 9)
+                check (low > 0.02f && low < full, "Energy 0: kick only (" + juce::String (low, 3) + " < " + juce::String (full, 3) + ")");
+            else
+                check (low < full, "Energy 0: quieter (" + juce::String (low, 3) + " < " + juce::String (full, 3) + ")");
+            energy->setValueNotifyingHost (1.0f);
+            runSeconds (0.2, low);
+        }
     }
 
     // Tempo change: keeps playing, re-renders in the background (debounced 250 ms)
@@ -240,6 +291,17 @@ int main (int argc, char** argv)
         pump (100);
     }
     std::printf ("    peaks after tempo change (0.25 s windows): %s\n", windows.toRawUTF8());
+    if (std::getenv ("DUMP_STATE") != nullptr)
+    {
+        juce::MemoryBlock saved;
+        plugin->getStateInformation (saved);
+        if (auto xml = unwrapState (saved))
+            if (auto* sess = xml->getChildByName ("SESSION"))
+                std::printf ("%s\n", sess->toString().toRawUTF8());
+        for (auto* p : plugin->getParameters())
+            if (std::abs (p->getValue() - p->getDefaultValue()) > 1e-4f)
+                std::printf ("    param %s = %s\n", p->getName (32).toRawUTF8(), p->getCurrentValueAsText().toRawUTF8());
+    }
     runSeconds (3.0, peak);
     check (peak > 0.1f, "tempo change 126 -> 100: still playing (peak " + juce::String (peak, 3) + ")");
 
@@ -260,6 +322,7 @@ int main (int argc, char** argv)
     runSeconds (1.0, peak);
     check (peak < 1e-5f, "silent when the transport stops (peak " + juce::String (peak, 6) + ")");
 
+    check (! sawNonFinite, "output always finite (no NaN / inf)");
     plugin->releaseResources();
     plugin.reset();
     std::printf ("\n%s: %d failure(s)\n", failures == 0 ? "PASS" : "FAIL", failures);

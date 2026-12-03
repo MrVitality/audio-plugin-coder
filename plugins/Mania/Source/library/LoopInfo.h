@@ -15,6 +15,8 @@ namespace mania
         double bpm = 0.0;           // source tempo
         int bars = 0;               // bars Mania plays (<= 8)
         bool bpmFromName = false;
+        bool keyDetected = false;   // key came from the audio (the name has none)
+        bool userLoop = false;      // "Build around my loop": a single file the user picked
 
         bool isTunedPerc() const noexcept { return type == LoopType::Perc && key.isValid(); }
         bool isZipEntry() const noexcept  { return id.contains ("::"); }

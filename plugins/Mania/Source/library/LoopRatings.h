@@ -2,6 +2,7 @@
 
 #include <juce_core/juce_core.h>
 #include <map>
+#include <vector>
 
 namespace mania
 {
@@ -18,6 +19,7 @@ namespace mania
         void set (const juce::String& loopId, Rating);
         int clearBans();   // returns how many were cleared
         int getNumBanned() const;
+        std::vector<juce::String> getBanned() const;   // loop ids, sorted
 
         /** For tests: use a different file (and reload it). */
         void setFile (const juce::File&);

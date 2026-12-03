@@ -60,6 +60,15 @@ int LoopRatings::getNumBanned() const
     return n;
 }
 
+std::vector<juce::String> LoopRatings::getBanned() const
+{
+    std::vector<juce::String> ids;
+    for (auto& [id, r] : ratings)
+        if (r == Rating::banned)
+            ids.push_back (id);
+    return ids;
+}
+
 void LoopRatings::load()
 {
     ratings.clear();

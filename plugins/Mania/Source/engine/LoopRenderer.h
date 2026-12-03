@@ -13,6 +13,7 @@ namespace mania
         double bpm = 120.0;                 // host tempo it was rendered for
         int bars = 1;
         int semitones = 0;
+        bool reversed = false;
         std::vector<int> onsets;            // sample positions of drum hits (sorted)
         std::vector<float> peaks;           // 512 mono peaks for the UI
         juce::String loopId;
@@ -26,7 +27,7 @@ namespace mania
     /** Decodes, resamples, time-stretches and pitch-shifts a loop. Slow: call off the audio thread.
         Returns nullptr if the file can't be read. */
     RenderedLoopPtr renderLoop (const LoopInfo&, double hostBpm, double hostSampleRate, int semitones,
-                                juce::AudioFormatManager&);
+                                juce::AudioFormatManager&, bool reversed = false);
 
     /** Builds a RenderedLoop from audio that is already at the target rate and tempo (used by tests). */
     RenderedLoopPtr makeRenderedLoop (juce::AudioBuffer<float>&& audio, double sampleRate, double bpm, int bars,

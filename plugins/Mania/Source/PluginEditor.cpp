@@ -8,10 +8,11 @@ namespace
 
     juce::StringArray sliderIds()
     {
-        juce::StringArray ids { ID::masterVol, ID::trim };
+        juce::StringArray ids { ID::masterVol, ID::trim, ID::energy };
         for (int i = 0; i < ID::numLanes; ++i)
             ids.addArray ({ ID::lane (i, ID::laneVol), ID::lane (i, ID::lanePan), ID::lane (i, ID::laneFilter),
-                            ID::lane (i, ID::laneSwing) });
+                            ID::lane (i, ID::laneSwing), ID::lane (i, ID::laneChop), ID::lane (i, ID::laneVerb),
+                            ID::lane (i, ID::laneDelay) });
         return ids;
     }
 
@@ -36,6 +37,16 @@ namespace
         if (ext == "svg")   return "image/svg+xml";
         if (ext == "png")   return "image/png";
         return "text/plain";
+    }
+
+    /** "Music\Mania\Exports" on Windows, "Music/Mania/Exports" elsewhere. */
+    juce::String exportsLabel()
+    {
+       #if JUCE_WINDOWS
+        return "Music\\Mania\\Exports";
+       #else
+        return "Music/Mania/Exports";
+       #endif
     }
 }
 
@@ -268,9 +279,98 @@ juce::WebBrowserComponent::Options ManiaAudioProcessorEditor::buildOptions()
                 paths.add (f.getFullPathName());
 
             showToast (files.size() == 1
-                ? "<b>" + files[0].getFileName() + "</b> saved to Music\\Mania\\Exports. Drop it on a Live track."
-                : "<b>" + juce::String (files.size()) + " loops</b> saved to Music\\Mania\\Exports. Drop them on Live tracks.");
+                ? "<b>" + files[0].getFileName() + "</b> saved to " + exportsLabel() + ". Drop it on a Live track."
+                : "<b>" + juce::String (files.size()) + " loops</b> saved to " + exportsLabel() + ". Drop them on Live tracks.");
             juce::DragAndDropContainer::performExternalDragDropOfFiles (paths, false, this);
+        })
+        .withNativeFunction ("prepareMix", [this] (Args, Done done)
+        {
+            processor.session->exportMix();
+            done (true);
+        })
+        .withNativeFunction ("startDragMix", [this] (Args, Done done)
+        {
+            const auto file = processor.session->exportMix();
+            done (file.existsAsFile());
+            if (! file.existsAsFile())
+            {
+                showToast ("Nothing audible to mix yet. Spin first.");
+                return;
+            }
+            showToast ("<b>" + file.getFileName() + "</b> (the whole groove) saved to " + exportsLabel() + ". Drop it on a Live track.");
+            juce::DragAndDropContainer::performExternalDragDropOfFiles ({ file.getFullPathName() }, false, this);
+        })
+        .withNativeFunction ("setReverse", [this, laneArg] (Args args, Done done)
+        {
+            processor.session->setReverse (laneArg (args), args.size() > 1 && (bool) args[1]);
+            done (true);
+        })
+        .withNativeFunction ("setOctave", [this, laneArg] (Args args, Done done)
+        {
+            processor.session->setOctave (laneArg (args), args.size() > 1 ? (int) args[1] : 0);
+            done (true);
+        })
+        .withNativeFunction ("setOwnOut", [this, laneArg] (Args args, Done done)
+        {
+            processor.session->setOwnOutput (laneArg (args), args.size() > 1 && (bool) args[1]);
+            done (true);
+        })
+        .withNativeFunction ("step", [this, laneArg] (Args args, Done done)
+        {
+            processor.session->stepLoop (laneArg (args), args.size() > 1 ? (int) args[1] : 1);
+            done (true);
+        })
+        .withNativeFunction ("slot", [this] (Args args, Done done)
+        {
+            // slot(index 0-3, "store" | "recall" | "clear")
+            const int k = args.size() > 0 ? (int) args[0] : -1;
+            const auto what = args.size() > 1 ? args[1].toString() : juce::String ("recall");
+            auto& s = *processor.session;
+            if (what == "store")      s.storeSlot (k);
+            else if (what == "clear") s.clearSlot (k);
+            else                      s.recallSlot (k);
+            done (true);
+        })
+        .withNativeFunction ("history", [this] (Args args, Done done)
+        {
+            done (processor.session->historyStep (args.size() > 0 ? (int) args[0] : -1));
+        })
+        .withNativeFunction ("setPreview", [this] (Args args, Done done)
+        {
+            processor.setPreview (args.size() > 0 && (bool) args[0]);
+            done (processor.isPreviewOn());
+        })
+        .withNativeFunction ("perfFx", [this] (Args args, Done done)
+        {
+            // perfFx("stutter" | "reverse" | "filter" | "tapestop", held)
+            const auto name = args.size() > 0 ? args[0].toString() : juce::String();
+            for (int m = 0; m < mania::PerformanceFX::numModes; ++m)
+                if (name == mania::PerformanceFX::name (m))
+                    processor.performanceFx.setHeld (m, args.size() > 1 && (bool) args[1]);
+            done (true);
+        })
+        .withNativeFunction ("getBanned", [this] (Args, Done done)
+        {
+            done (processor.session->getBannedJson());
+        })
+        .withNativeFunction ("unban", [this] (Args args, Done done)
+        {
+            if (args.size() > 0)
+                processor.session->unban (args[0].toString());
+            done (processor.session->getBannedJson());
+        })
+        .withNativeFunction ("buildAround", [this] (Args, Done done)
+        {
+            chooser = std::make_unique<juce::FileChooser> ("Build around my loop",
+                juce::File::getSpecialLocation (juce::File::userMusicDirectory), "*.wav;*.aif;*.aiff;*.mp3;*.flac;*.ogg");
+            chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles,
+                                  [this] (const juce::FileChooser& fc)
+            {
+                const auto f = fc.getResult();
+                if (f.existsAsFile())
+                    processor.session->buildAround (f);
+            });
+            done (true);
         });
 
     return options;
@@ -293,6 +393,9 @@ void ManiaAudioProcessorEditor::timerCallback()
     o->setProperty ("playing", h.playing.load (std::memory_order_relaxed));
     o->setProperty ("canUndo", processor.undoManager.canUndo());
     o->setProperty ("canRedo", processor.undoManager.canRedo());
+    o->setProperty ("preview", processor.isPreviewOn());
+    o->setProperty ("previewing", h.previewing.load (std::memory_order_relaxed));
+    o->setProperty ("fx", juce::String (mania::PerformanceFX::name (processor.performanceFx.getActiveMode())));
     webView->emitEventIfBrowserIsVisible ("hostInfo", juce::var (o));
 
     // Meters + playheads

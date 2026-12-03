@@ -164,7 +164,7 @@ RenderedLoopPtr makeRenderedLoop (juce::AudioBuffer<float>&& audio, double sampl
 }
 
 RenderedLoopPtr renderLoop (const LoopInfo& info, double hostBpm, double hostSampleRate, int semitones,
-                            juce::AudioFormatManager& formats)
+                            juce::AudioFormatManager& formats, bool reversed)
 {
     if (info.bpm <= 0.0 || info.bars <= 0 || hostBpm <= 0.0 || hostSampleRate <= 0.0)
         return nullptr;
@@ -195,6 +195,12 @@ RenderedLoopPtr renderLoop (const LoopInfo& info, double hostBpm, double hostSam
     juce::AudioBuffer<float> out;
     stretchLoop (atHostRate, target, semitones, hostSampleRate, out);
 
-    return makeRenderedLoop (std::move (out), hostSampleRate, hostBpm, info.bars, semitones, info.id);
+    // 4. REVERSE plays the rendered loop backwards (still bar-aligned, so it stays in time).
+    if (reversed)
+        out.reverse (0, out.getNumSamples());
+
+    auto r = makeRenderedLoop (std::move (out), hostSampleRate, hostBpm, info.bars, semitones, info.id);
+    std::const_pointer_cast<RenderedLoop> (r)->reversed = reversed;
+    return r;
 }
 }

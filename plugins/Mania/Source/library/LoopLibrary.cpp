@@ -1,4 +1,5 @@
 #include "LoopLibrary.h"
+#include "KeyDetect.h"
 
 namespace mania
 {
@@ -7,9 +8,16 @@ namespace
     const char* const zipSeparator = "::";
 
     std::optional<LoopInfo> analyse (const juce::String& id, const juce::String& fileName, const juce::String& packPath,
-                                     juce::AudioFormatManager& formats)
+                                     juce::AudioFormatManager& formats, bool userLoop)
     {
-        const auto parsed = parseFileName (fileName);
+        auto parsed = parseFileName (fileName);
+        if (userLoop)
+        {
+            // The user chose this file: never exclude it, and treat an unnamed loop as LEAD.
+            parsed.excluded = false;
+            if (parsed.type == LoopType::None)
+                parsed.type = LoopType::Lead;
+        }
         if (parsed.excluded || parsed.type == LoopType::None)
             return std::nullopt;   // the name decides: one-shots, FX and unnamed files get no lane
 
@@ -31,6 +39,21 @@ namespace
         info.bpm = tempo->bpm;
         info.bars = tempo->bars;
         info.bpmFromName = parsed.bpm.has_value();
+        info.userLoop = userLoop;
+
+        // No key in the name: listen for one on the loops KEY can retune (and on the user's own loop).
+        const bool tonal = info.type == LoopType::Bass || info.type == LoopType::Lead
+                        || (userLoop && info.type != LoopType::Kick && info.type != LoopType::Hats
+                                     && info.type != LoopType::Clap && info.type != LoopType::Tops);
+        if (! info.key.isValid() && tonal)
+        {
+            const auto detected = detectKey (*reader, juce::jmin (seconds, 12.0));
+            if (detected.key.isValid())
+            {
+                info.key = detected.key;
+                info.keyDetected = true;
+            }
+        }
         return info;
     }
 }
@@ -85,8 +108,14 @@ std::unique_ptr<juce::AudioFormatReader> LoopLibrary::createReader (const juce::
     // Loops are small: decompress into memory so readers can seek freely.
     juce::MemoryBlock data;
     entry->readIntoMemoryBlock (data);
+    // The stream must own the bytes: the reader outlives this function.
     return std::unique_ptr<juce::AudioFormatReader> (
-        formats.createReaderFor (std::make_unique<juce::MemoryInputStream> (std::move (data), false)));
+        formats.createReaderFor (std::make_unique<juce::MemoryInputStream> (std::move (data))));
+}
+
+bool LoopLibrary::isSingleFilePack (const juce::File& f)
+{
+    return f.existsAsFile() && isAudioFileName (f.getFileName());
 }
 
 std::vector<LoopInfo> LoopLibrary::scanPack (const juce::String& packPath, juce::AudioFormatManager& formats,
@@ -118,6 +147,12 @@ std::vector<LoopInfo> LoopLibrary::scanPack (const juce::String& packPath, juce:
         }
     }
 
+    else if (isSingleFilePack (pack))
+    {
+        items.push_back ({ pack.getFullPathName(), pack.getFileName() });
+    }
+
+    const bool userLoop = isSingleFilePack (pack);
     std::sort (items.begin(), items.end(), [] (const Item& a, const Item& b) { return a.id < b.id; });
 
     for (size_t i = 0; i < items.size(); ++i)
@@ -126,7 +161,7 @@ std::vector<LoopInfo> LoopLibrary::scanPack (const juce::String& packPath, juce:
             break;
         if (progress && (i % 16 == 0))
             progress ((int) i, (int) items.size());
-        if (auto info = analyse (items[i].id, items[i].name, packPath, formats))
+        if (auto info = analyse (items[i].id, items[i].name, packPath, formats, userLoop))
             loops.push_back (std::move (*info));
     }
     return loops;
@@ -225,6 +260,12 @@ std::optional<LoopInfo> LoopLibrary::findLoop (const juce::String& id) const
         if (l.id == id)
             return l;
     return std::nullopt;
+}
+
+bool LoopLibrary::isPackScanned (const juce::String& packPath) const
+{
+    std::lock_guard<std::mutex> g (lock);
+    return cache.find (packPath) != cache.end();
 }
 
 bool LoopLibrary::isScanning() const { return scanning.load(); }

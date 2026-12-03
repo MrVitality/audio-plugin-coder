@@ -8,7 +8,12 @@ namespace
 {
     const juce::Identifier SESSION ("SESSION"), LANES ("LANES"), LANE ("LANE"), PACKS ("PACKS"), PACK ("PACK");
     const juce::Identifier typeId ("type"), loopId ("loop"), cropStartId ("cropStart"), cropLenId ("cropLen"),
-                           nudgeId ("nudge"), pathId ("path"), nameId ("name"), seedId ("seed"), altId ("alt");
+                           nudgeId ("nudge"), pathId ("path"), nameId ("name"), seedId ("seed"), altId ("alt"),
+                           revId ("rev"), octId ("oct"), outId ("out"), userId ("user");
+    const juce::Identifier SLOTS ("SLOTS"), SLOT ("SLOT");
+
+    // Lane properties a groove slot / history entry captures (what the lane plays).
+    const juce::Identifier* const grooveProps[] = { &typeId, &loopId, &cropStartId, &cropLenId, &nudgeId, &altId, &revId, &octId };
 
     const LoopType defaultLaneTypes[numLanes] = { LoopType::Kick, LoopType::Bass, LoopType::Hats, LoopType::Clap,
                                                   LoopType::Perc, LoopType::Perc, LoopType::Tops, LoopType::Lead,
@@ -46,8 +51,30 @@ ManiaSession::ManiaSession (juce::AudioProcessorValueTreeState& s, juce::UndoMan
 
     library.onChange = [this]
     {
-        // First loops in an empty session: spin straight away (one undo step, like pressing SPIN).
         const int poolSize = (int) library.getPool().size();
+
+        // "Build around my loop" waiting for its file to be scanned
+        if (pendingBuildAround.isNotEmpty())
+        {
+            if (auto info = library.findLoop (pendingBuildAround))
+            {
+                pendingBuildAround.clear();
+                lastPoolSize = poolSize;
+                completeBuildAround (*info);
+                allDirty = true;
+                changed();
+                triggerAsyncUpdate();
+                return;
+            }
+            if (library.isPackScanned (pendingBuildAround))
+            {
+                toasts.add ("Couldn't use <b>" + html (LoopLibrary::displayName (pendingBuildAround))
+                            + "</b>: it needs to be a loop at least one bar long.");
+                pendingBuildAround.clear();
+            }
+        }
+
+        // First loops in an empty session: spin straight away (one undo step, like pressing SPIN).
         bool allEmpty = true;
         for (int i = 0; i < numLanes; ++i)
             allEmpty = allEmpty && lane (i).getProperty (loopId).toString().isEmpty();
@@ -98,9 +125,17 @@ juce::ValueTree ManiaSession::createDefaultState()
         l.setProperty (cropLenId, 0, nullptr);
         l.setProperty (nudgeId, 0, nullptr);
         l.setProperty (altId, juce::String(), nullptr);
+        l.setProperty (revId, false, nullptr);
+        l.setProperty (octId, 0, nullptr);
+        l.setProperty (outId, false, nullptr);
         lanes.appendChild (l, nullptr);
     }
     s.appendChild (lanes, nullptr);
+
+    juce::ValueTree slots (SLOTS);
+    for (int k = 0; k < numSlots; ++k)
+        slots.appendChild (juce::ValueTree (SLOT), nullptr);
+    s.appendChild (slots, nullptr);
     return s;
 }
 
@@ -135,8 +170,38 @@ LaneControls ManiaSession::laneControls (int i, bool forExport) const
     c.transients = juce::roundToInt (param (apvts, ID::transients));
     c.trim = param (apvts, ID::trim);
     c.swing = param (apvts, ID::lane (i, ID::laneSwing)) / 100.0f;
+    c.chop = param (apvts, ID::lane (i, ID::laneChop)) / 100.0f;
     c.audible = forExport || param (apvts, ID::lane (i, ID::laneMute)) < 0.5f;
     return c;
+}
+
+juce::String ManiaSession::exportDescriptor (int i, const LaneSnapshot& snap, const LaneControls& c) const
+{
+    const auto& v = views[(size_t) i];
+    return v.info->id + "|" + juce::String (snap.cropStart) + "|" + juce::String (snap.cropLen)
+         + "|" + juce::String (snap.nudge) + "|" + juce::String (snap.loop->bpm, 3)
+         + "|" + juce::String (snap.loop->sampleRate, 0) + "|" + juce::String (snap.loop->semitones)
+         + (snap.loop->reversed ? "|R" : "")
+         + "|" + juce::String (c.gainDb, 1) + "|" + juce::String (c.pan, 2) + "|" + juce::String (c.filter, 3)
+         + "|" + juce::String (snap.gateAllowed ? c.transients : 0) + "|" + juce::String (c.trim, 1)
+         + "|" + juce::String (c.swing, 3) + "|" + juce::String (c.chop, 3) + "|" + juce::String ((juce::int64) snap.chopSeed);
+}
+
+void ManiaSession::writeWav (const juce::File& file, const juce::AudioBuffer<float>& audio, double sampleRate) const
+{
+    juce::WavAudioFormat wav;
+    auto tmp = file.getSiblingFile (file.getFileName() + ".part");
+    std::unique_ptr<juce::OutputStream> os (tmp.createOutputStream().release());
+    if (os == nullptr)
+        return;
+    auto writer = wav.createWriterFor (os, juce::AudioFormatWriterOptions()
+                                               .withSampleRate (sampleRate)
+                                               .withNumChannels (2)
+                                               .withBitsPerSample (24));
+    if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()))
+        return;
+    writer.reset();
+    tmp.moveFileTo (file);
 }
 
 //==============================================================================
@@ -216,6 +281,14 @@ void ManiaSession::spinAll()
 void ManiaSession::spinGroup (SpinGroup group)
 {
     undoManager.beginNewTransaction (group == SpinGroup::drums ? "Spin drums" : group == SpinGroup::music ? "Spin music" : "Spin");
+    if (history.empty())
+        pushHistory();   // so the first spin can be stepped back from
+    spinLanes (group);
+    pushHistory();
+}
+
+void ManiaSession::spinLanes (SpinGroup group)
+{
     const auto pool = library.getPool();
     std::set<juce::String> taken;
 
@@ -277,6 +350,266 @@ void ManiaSession::clearBans()
     const int n = ratings->clearBans();
     toasts.add (n > 0 ? "Cleared <b>" + juce::String (n) + "</b> banned loop" + (n == 1 ? "" : "s") : juce::String ("No banned loops"));
     changed();
+}
+
+void ManiaSession::setReverse (int i, bool on)
+{
+    if (! juce::isPositiveAndBelow (i, numLanes) || (bool) lane (i).getProperty (revId) == on)
+        return;
+    undoManager.beginNewTransaction ("Reverse lane " + juce::String (i + 1));
+    lane (i).setProperty (revId, on, &undoManager);
+}
+
+void ManiaSession::setOctave (int i, int octaves)
+{
+    octaves = juce::jlimit (-1, 1, octaves);
+    if (! juce::isPositiveAndBelow (i, numLanes) || (int) lane (i).getProperty (octId) == octaves)
+        return;
+    undoManager.beginNewTransaction ("Octave lane " + juce::String (i + 1));
+    lane (i).setProperty (octId, octaves, &undoManager);
+}
+
+void ManiaSession::setOwnOutput (int i, bool on)
+{
+    if (! juce::isPositiveAndBelow (i, numLanes) || (bool) lane (i).getProperty (outId) == on)
+        return;
+    undoManager.beginNewTransaction ("Lane " + juce::String (i + 1) + " output");
+    lane (i).setProperty (outId, on, &undoManager);
+}
+
+void ManiaSession::stepLoop (int i, int direction)
+{
+    if (! juce::isPositiveAndBelow (i, numLanes) || direction == 0)
+        return;
+    const auto pool = library.getPool();
+    std::vector<int> candidates;
+    for (int c : spinCandidates (pool, laneType (i), keySettings()))
+        if (ratings->get (pool[(size_t) c].id) != LoopRatings::Rating::banned)
+            candidates.push_back (c);
+    if (candidates.empty())
+        return;
+    std::sort (candidates.begin(), candidates.end(), [&pool] (int a, int b)
+    {
+        return pool[(size_t) a].fileName.compareNatural (pool[(size_t) b].fileName) < 0;
+    });
+
+    const auto current = lane (i).getProperty (loopId).toString();
+    int at = -1;
+    for (int k = 0; k < (int) candidates.size(); ++k)
+        if (pool[(size_t) candidates[(size_t) k]].id == current)
+            at = k;
+    const int n = (int) candidates.size();
+    const int next = at < 0 ? (direction > 0 ? 0 : n - 1) : ((at + (direction > 0 ? 1 : -1)) % n + n) % n;
+    const auto& pick = pool[(size_t) candidates[(size_t) next]];
+    if (pick.id == current)
+        return;
+
+    undoManager.beginNewTransaction ("Step lane " + juce::String (i + 1));
+    auto l = lane (i);
+    l.setProperty (loopId, pick.id, &undoManager);
+    l.setProperty (cropStartId, 0, &undoManager);
+    l.setProperty (cropLenId, pick.bars, &undoManager);
+    l.setProperty (nudgeId, 0, &undoManager);
+}
+
+//==============================================================================
+// Groove slots + SPIN history
+juce::ValueTree ManiaSession::captureLanes() const
+{
+    juce::ValueTree copy (LANES);
+    for (int i = 0; i < numLanes; ++i)
+    {
+        juce::ValueTree l (LANE);
+        for (auto* id : grooveProps)
+            l.setProperty (*id, lane (i).getProperty (*id), nullptr);
+        copy.appendChild (l, nullptr);
+    }
+    return copy;
+}
+
+void ManiaSession::applyLanes (const juce::ValueTree& lanes)
+{
+    for (int i = 0; i < numLanes && i < lanes.getNumChildren(); ++i)
+    {
+        const auto from = lanes.getChild (i);
+        auto to = lane (i);
+        for (auto* id : grooveProps)
+            if (from.hasProperty (*id) && to.getProperty (*id) != from.getProperty (*id))
+                to.setProperty (*id, from.getProperty (*id), &undoManager);
+    }
+}
+
+void ManiaSession::pushHistory()
+{
+    if (historyPos + 1 < (int) history.size())
+        history.erase (history.begin() + historyPos + 1, history.end());   // a new spin drops the "forward" spins
+    history.push_back (captureLanes());
+    while ((int) history.size() > maxHistory)
+        history.erase (history.begin());
+    historyPos = (int) history.size() - 1;
+    changed();
+}
+
+bool ManiaSession::historyStep (int direction)
+{
+    const int target = historyPos + (direction > 0 ? 1 : -1);
+    if (! juce::isPositiveAndBelow (target, (int) history.size()))
+        return false;
+    undoManager.beginNewTransaction (direction > 0 ? "Next spin" : "Previous spin");
+    historyPos = target;
+    applyLanes (history[(size_t) target]);
+    changed();
+    return true;
+}
+
+void ManiaSession::storeSlot (int k)
+{
+    auto slots = state.getChildWithName (SLOTS);
+    if (! juce::isPositiveAndBelow (k, slots.getNumChildren()))
+        return;
+    auto slot = slots.getChild (k);
+    undoManager.beginNewTransaction ("Store slot " + juce::String::charToString ((juce::juce_wchar) ('A' + k)));
+    slot.removeAllChildren (&undoManager);
+    slot.appendChild (captureLanes(), &undoManager);
+    toasts.add ("Groove stored in slot <b>" + juce::String::charToString ((juce::juce_wchar) ('A' + k)) + "</b>");
+    changed();
+}
+
+bool ManiaSession::recallSlot (int k)
+{
+    if (! isSlotStored (k))
+        return false;
+    undoManager.beginNewTransaction ("Recall slot " + juce::String::charToString ((juce::juce_wchar) ('A' + k)));
+    applyLanes (state.getChildWithName (SLOTS).getChild (k).getChildWithName (LANES));
+    changed();
+    return true;
+}
+
+void ManiaSession::clearSlot (int k)
+{
+    if (! isSlotStored (k))
+        return;
+    undoManager.beginNewTransaction ("Clear slot");
+    state.getChildWithName (SLOTS).getChild (k).removeAllChildren (&undoManager);
+    changed();
+}
+
+bool ManiaSession::isSlotStored (int k) const
+{
+    const auto slots = state.getChildWithName (SLOTS);
+    return juce::isPositiveAndBelow (k, slots.getNumChildren()) && slots.getChild (k).getChildWithName (LANES).isValid();
+}
+
+//==============================================================================
+// Build around my loop
+void ManiaSession::buildAround (const juce::File& f)
+{
+    if (! LoopLibrary::isSingleFilePack (f))
+        return;
+    const auto id = f.getFullPathName();
+    if (auto info = library.findLoop (id))
+    {
+        completeBuildAround (*info);
+        return;
+    }
+
+    pendingBuildAround = id;
+    auto packs = state.getChildWithName (PACKS);
+    bool present = false;
+    for (const auto& p : packs)
+        present = present || p.getProperty (pathId).toString() == id;
+    if (! present)
+    {
+        undoManager.beginNewTransaction ("Add my loop");
+        juce::ValueTree p (PACK);
+        p.setProperty (pathId, id, nullptr);
+        p.setProperty (userId, true, nullptr);
+        packs.appendChild (p, &undoManager);
+    }
+    toasts.add ("Listening to <b>" + html (f.getFileName()) + "</b> ...");
+}
+
+void ManiaSession::completeBuildAround (const LoopInfo& info)
+{
+    // Its lane: the first unlocked lane of its type, else any lane of its type, else the LEAD lane.
+    int target = -1;
+    for (int i = 0; i < numLanes && target < 0; ++i)
+        if (laneType (i) == info.type && ! laneLocked (i))
+            target = i;
+    for (int i = 0; i < numLanes && target < 0; ++i)
+        if (laneType (i) == info.type)
+            target = i;
+
+    undoManager.beginNewTransaction ("Build around " + info.fileName);
+    if (target < 0)
+    {
+        target = 7;
+        lane (target).setProperty (typeId, toString (info.type), &undoManager);
+    }
+
+    auto l = lane (target);
+    l.setProperty (loopId, info.id, &undoManager);
+    l.setProperty (cropStartId, 0, &undoManager);
+    l.setProperty (cropLenId, info.bars, &undoManager);
+    l.setProperty (nudgeId, 0, &undoManager);
+    l.setProperty (altId, juce::String(), &undoManager);
+    l.setProperty (revId, false, &undoManager);
+    l.setProperty (octId, 0, &undoManager);
+
+    auto setParam = [this] (const juce::String& id, float plainValue)
+    {
+        if (auto* p = apvts.getParameter (id))
+        {
+            p->beginChangeGesture();
+            p->setValueNotifyingHost (p->convertTo0to1 (plainValue));
+            p->endChangeGesture();
+        }
+    };
+    setParam (ParameterIDs::lane (target, ParameterIDs::laneLock), 1.0f);
+    if (info.key.isValid())
+    {
+        setParam (ParameterIDs::keyOn, 1.0f);
+        setParam (ParameterIDs::keyRoot, (float) info.key.pitchClass);
+        setParam (ParameterIDs::keyScale, info.key.minor ? 0.0f : 1.0f);
+    }
+
+    if (history.empty())
+        pushHistory();
+    spinLanes (SpinGroup::all);   // the locked lane stays
+    pushHistory();
+
+    juce::String what = juce::String (toString (info.type)) + ", " + juce::String (juce::roundToInt (info.bpm)) + " BPM";
+    if (info.key.isValid())
+        what << ", " << info.key.toString() << (info.keyDetected ? " (heard)" : "");
+    toasts.add ("Built around <b>" + html (info.fileName) + "</b> (" + what + ") on lane " + juce::String (target + 1)
+                + ", locked. Set your project to " + juce::String (juce::roundToInt (info.bpm)) + " BPM to hear it unstretched.");
+}
+
+//==============================================================================
+// Banned list
+juce::var ManiaSession::getBannedJson() const
+{
+    juce::Array<juce::var> list;
+    for (auto& id : ratings->getBanned())
+    {
+        auto* o = new juce::DynamicObject();
+        o->setProperty ("id", id);
+        o->setProperty ("name", LoopLibrary::displayName (id));
+        const juce::File pack (id.contains ("::") ? id.upToFirstOccurrenceOf ("::", false, false) : juce::File (id).getParentDirectory().getFullPathName());
+        o->setProperty ("pack", pack.getFileName());
+        list.add (juce::var (o));
+    }
+    return list;
+}
+
+void ManiaSession::unban (const juce::String& id)
+{
+    if (ratings->get (id) == LoopRatings::Rating::banned)
+    {
+        ratings->set (id, LoopRatings::Rating::none);
+        toasts.add ("<b>" + html (LoopLibrary::displayName (id)) + "</b> is back in the pool");
+        changed();
+    }
 }
 
 //==============================================================================
@@ -362,8 +695,15 @@ void ManiaSession::newSession()
         lane (i).setProperty (loopId, juce::String(), &undoManager);
         lane (i).setProperty (altId, juce::String(), &undoManager);
         lane (i).setProperty (typeId, toString (defaultLaneTypes[i]), &undoManager);
+        lane (i).setProperty (revId, false, &undoManager);
+        lane (i).setProperty (octId, 0, &undoManager);
+        lane (i).setProperty (outId, false, &undoManager);
     }
+    for (auto slot : state.getChildWithName (SLOTS))
+        slot.removeAllChildren (&undoManager);
     state.setProperty (nameId, newSessionName(), &undoManager);
+    history.clear();
+    historyPos = -1;
 }
 
 //==============================================================================
@@ -403,6 +743,8 @@ void ManiaSession::restoreStateXml (const juce::XmlElement& xml)
         if (restored.isValid() && restored.getChildWithName (LANES).getNumChildren() == numLanes)
         {
             state.copyPropertiesAndChildrenFrom (restored, nullptr);
+            if (! state.getChildWithName (SLOTS).isValid())
+                state.appendChild (createDefaultState().getChildWithName (SLOTS), nullptr);   // older sessions
             if (! state.hasProperty (seedId))
                 state.setProperty (seedId, juce::String (juce::Random::getSystemRandom().nextInt64()), nullptr);
             rng.setSeed (state.getProperty (seedId).toString().getLargeIntValue());
@@ -410,6 +752,8 @@ void ManiaSession::restoreStateXml (const juce::XmlElement& xml)
     }
 
     undoManager.clearUndoHistory();
+    history.clear();
+    historyPos = -1;
     syncPacksToLibrary();
     allDirty = true;
     triggerAsyncUpdate();
@@ -438,9 +782,36 @@ void ManiaSession::setHostFormat (double bpm, double sampleRate)
     if (sampleRate > 0.0) hostSampleRate.store (sampleRate);
 }
 
-juce::String ManiaSession::renderKey (const LoopInfo& info, int semitones) const
+juce::String ManiaSession::renderKey (const LoopInfo& info, int semitones, bool reversed) const
 {
-    return info.id + "|" + juce::String (renderBpm, 3) + "|" + juce::String (renderSampleRate, 0) + "|" + juce::String (semitones);
+    return info.id + "|" + juce::String (renderBpm, 3) + "|" + juce::String (renderSampleRate, 0) + "|" + juce::String (semitones)
+         + (reversed ? "|R" : "");
+}
+
+float ManiaSession::energyThresholdFor (int i) const
+{
+    // ENERGY order: the kick never leaves; then bass, clap, hats, perc, lead, tops, vocal drop out in reverse.
+    auto rank = [] (LoopType t)
+    {
+        switch (t)
+        {
+            case LoopType::Kick:  return 0.0f;
+            case LoopType::Bass:  return 1.0f;
+            case LoopType::Clap:  return 2.0f;
+            case LoopType::Hats:  return 3.0f;
+            case LoopType::Perc:  return 4.0f;
+            case LoopType::Lead:  return 5.0f;
+            case LoopType::Tops:  return 6.0f;
+            case LoopType::Vocal: return 7.0f;
+            default:              return 7.0f;
+        }
+    };
+    const auto type = laneType (i);
+    float r = rank (type);
+    for (int k = 0; k < i; ++k)
+        if (laneType (k) == type)
+            r += 0.5f;   // a second lane of the same type goes first
+    return r * 11.0f;
 }
 
 void ManiaSession::refreshLane (int i)
@@ -451,8 +822,11 @@ void ManiaSession::refreshLane (int i)
     const auto type = laneType (i);
 
     v.info = id.isNotEmpty() ? library.findLoop (id) : std::nullopt;
+    const int octave = juce::jlimit (-1, 1, (int) l.getProperty (octId));
+    const bool reversed = (bool) l.getProperty (revId);
     v.semitones = v.info ? keyShiftFor (*v.info, type, keySettings()) : 0;
     v.rendering = false;
+    players[(size_t) i].setOwnOutput ((bool) l.getProperty (outId));
 
     if (! v.info)
     {
@@ -469,12 +843,13 @@ void ManiaSession::refreshLane (int i)
         return;
     }
 
-    const auto key = renderKey (*v.info, v.semitones);
+    const int totalShift = v.semitones + 12 * octave;
+    const auto key = renderKey (*v.info, totalShift, reversed);
     auto it = renderCache.find (key);
     if (it == renderCache.end())
     {
         v.rendering = true;
-        requestRender (*v.info, v.semitones, key);
+        requestRender (*v.info, totalShift, reversed, key);
         changed();
         return;   // keep playing what's there until the render lands
     }
@@ -490,12 +865,12 @@ void ManiaSession::refreshLane (int i)
         if (auto altInfo = library.findLoop (altLoopId))
         {
             v.altName = altInfo->fileName;
-            const int altShift = keyShiftFor (*altInfo, type, keySettings());
-            const auto altKey = renderKey (*altInfo, altShift);
+            const int altShift = keyShiftFor (*altInfo, type, keySettings()) + 12 * octave;
+            const auto altKey = renderKey (*altInfo, altShift, reversed);
             if (auto a = renderCache.find (altKey); a != renderCache.end())
                 snap->altLoop = a->second;
             else
-                requestRender (*altInfo, altShift, altKey);
+                requestRender (*altInfo, altShift, reversed, altKey);
         }
     snap->isDrum = isDrumType (type);
     snap->isKick = type == LoopType::Kick;
@@ -506,6 +881,8 @@ void ManiaSession::refreshLane (int i)
     snap->cropStart = juce::jlimit (0, bars - len, (int) l.getProperty (cropStartId));
     snap->nudge = juce::jlimit (-15, 15, (int) l.getProperty (nudgeId));
     snap->gateAllowed = ! neverGated (type);
+    snap->energyThreshold = energyThresholdFor (i);
+    snap->chopSeed = (juce::uint32) v.info->id.hashCode() ^ (juce::uint32) (i * 0x5bd1e995);
     publish (i, snap);
     changed();
 }
@@ -516,18 +893,18 @@ void ManiaSession::refreshAllLanes()
         refreshLane (i);
 }
 
-void ManiaSession::requestRender (const LoopInfo& info, int semitones, const juce::String& key)
+void ManiaSession::requestRender (const LoopInfo& info, int semitones, bool reversed, const juce::String& key)
 {
     if (inFlight.count (key) > 0)
         return;
     inFlight.insert (key);
 
     const double bpm = renderBpm, sr = renderSampleRate;
-    renderPool.addJob ([info, semitones, key, bpm, sr, safe = juce::WeakReference<ManiaSession> (this)]
+    renderPool.addJob ([info, semitones, reversed, key, bpm, sr, safe = juce::WeakReference<ManiaSession> (this)]
     {
         juce::AudioFormatManager formats;
         formats.registerBasicFormats();
-        auto rendered = renderLoop (info, bpm, sr, semitones, formats);
+        auto rendered = renderLoop (info, bpm, sr, semitones, formats, reversed);
 
         juce::MessageManager::callAsync ([safe, key, rendered]
         {
@@ -717,11 +1094,7 @@ juce::Array<juce::File> ManiaSession::exportLanes (const juce::Array<int>& lanes
         }
 
         const auto c = laneControls (i, true);
-        const auto descriptor = v.info->id + "|" + juce::String (snap->cropStart) + "|" + juce::String (snap->cropLen)
-                              + "|" + juce::String (snap->nudge) + "|" + juce::String (snap->loop->bpm, 3)
-                              + "|" + juce::String (snap->loop->sampleRate, 0) + "|" + juce::String (snap->loop->semitones)
-                              + "|" + juce::String (c.gainDb, 1) + "|" + juce::String (c.pan, 2) + "|" + juce::String (c.filter, 3)
-                              + "|" + juce::String (snap->gateAllowed ? c.transients : 0) + "|" + juce::String (c.trim, 1);
+        const auto descriptor = exportDescriptor (i, *snap, c);
         const auto hash = juce::String::toHexString (descriptor.hashCode64()).getLastCharacters (6);
 
         KeyInfo key = v.info->key;
@@ -733,26 +1106,80 @@ juce::Array<juce::File> ManiaSession::exportLanes (const juce::Array<int>& lanes
         const auto file = folder.getChildFile (fileName);
 
         if (! file.existsAsFile())
-        {
-            auto audio = LanePlayer::renderOffline (*snap, c);
-            juce::WavAudioFormat wav;
-            auto tmp = file.getSiblingFile (file.getFileName() + ".part");
-            std::unique_ptr<juce::OutputStream> os (tmp.createOutputStream().release());
-            if (os == nullptr)
-                continue;
-            auto writer = wav.createWriterFor (os, juce::AudioFormatWriterOptions()
-                                                       .withSampleRate (snap->loop->sampleRate)
-                                                       .withNumChannels (2)
-                                                       .withBitsPerSample (24));
-            if (writer == nullptr || ! writer->writeFromAudioSampleBuffer (audio, 0, audio.getNumSamples()))
-                continue;
-            writer.reset();
-            if (! tmp.moveFileTo (file))
-                continue;
-        }
-        files.add (file);
+            writeWav (file, LanePlayer::renderOffline (*snap, c), snap->loop->sampleRate);
+        if (file.existsAsFile())
+            files.add (file);
     }
     return files;
+}
+
+juce::File ManiaSession::exportMix()
+{
+    const auto folder = getExportFolder();
+    if (! folder.createDirectory())
+        return {};
+
+    bool anySolo = false;
+    for (int i = 0; i < numLanes; ++i)
+        anySolo = anySolo || param (apvts, ParameterIDs::lane (i, ParameterIDs::laneSolo)) > 0.5f;
+    const float energy = param (apvts, ParameterIDs::energy);
+    const float master = juce::Decibels::decibelsToGain (param (apvts, ParameterIDs::masterVol), -59.9f);
+
+    struct Part { LaneSnapshotPtr snap; LaneControls controls; float gain; };
+    std::vector<Part> parts;
+    juce::String descriptor;
+    double sampleRate = 0.0, bpm = 0.0;
+    int length = 0;
+
+    for (int i = 0; i < numLanes; ++i)
+    {
+        const auto snap = published[(size_t) i];
+        if (snap == nullptr || snap->loop == nullptr || ! views[(size_t) i].info)
+            continue;
+        const bool muted = param (apvts, ParameterIDs::lane (i, ParameterIDs::laneMute)) > 0.5f;
+        const bool solo = param (apvts, ParameterIDs::lane (i, ParameterIDs::laneSolo)) > 0.5f;
+        const float g = LanePlayer::energyGain (energy, snap->energyThreshold);
+        if (muted || (anySolo && ! solo) || g <= 0.0f)
+            continue;
+        const auto c = laneControls (i, true);
+        parts.push_back ({ snap, c, g });
+        descriptor << exportDescriptor (i, *snap, c) << "|" << juce::String (g, 3) << ";";
+        sampleRate = snap->loop->sampleRate;
+        bpm = snap->loop->bpm;
+        length = juce::jmax (length, (int) std::lround (juce::jlimit (1, snap->loop->bars, snap->cropLen) * 4.0 * snap->loop->samplesPerBeat()));
+    }
+    if (parts.empty() || length <= 0)
+        return {};
+    descriptor << juce::String (master, 4);
+
+    const auto ks = keySettings();
+    const auto keyText = ks.enabled ? "_" + KeyInfo { ks.root, ks.minor }.toString() : juce::String();
+    const auto hash = juce::String::toHexString (descriptor.hashCode64()).getLastCharacters (6);
+    const auto file = folder.getChildFile (juce::File::createLegalFileName (
+        "MIX_" + juce::String (juce::roundToInt (bpm)) + keyText + "_" + hash + ".wav"));
+    if (file.existsAsFile())
+        return file;
+
+    // Shorter crops repeat to fill the longest one. Same 6 dB headroom as the live mix, then MASTER;
+    // if that still clips, the whole mix is turned down (never limited).
+    juce::AudioBuffer<float> mix (2, length);
+    mix.clear();
+    for (auto& p : parts)
+    {
+        const auto audio = LanePlayer::renderOffline (*p.snap, p.controls);
+        const int n = audio.getNumSamples();
+        if (n == 0)
+            continue;
+        for (int ch = 0; ch < 2; ++ch)
+            for (int pos = 0; pos < length; pos += n)
+                mix.addFrom (ch, pos, audio, ch, 0, juce::jmin (n, length - pos), p.gain * 0.5f * master);
+    }
+    const float peak = mix.getMagnitude (0, length);
+    if (peak > 0.98f)
+        mix.applyGain (0.98f / peak);
+
+    writeWav (file, mix, sampleRate);
+    return file.existsAsFile() ? file : juce::File();
 }
 
 juce::File ManiaSession::getLoopFile (int i) const
@@ -789,6 +1216,8 @@ juce::var ManiaSession::getLanesJson() const
             loop->setProperty ("bpm", juce::roundToInt (info.bpm));
             loop->setProperty ("bars", info.bars);
             loop->setProperty ("keyText", info.key.toString());
+            loop->setProperty ("keyHeard", info.keyDetected);
+            loop->setProperty ("user", info.userLoop);
             KeyInfo shifted = info.key;
             if (shifted.isValid() && v.semitones != 0)
                 shifted.pitchClass = ((shifted.pitchClass + v.semitones) % 12 + 12) % 12;
@@ -803,6 +1232,12 @@ juce::var ManiaSession::getLanesJson() const
                 for (float p : v.rendered->peaks)
                     peaks.add (std::round (p * 1000.0f) / 1000.0f);
                 loop->setProperty ("peaks", peaks);
+                juce::Array<juce::var> onsets;   // fractions of the loop, for drawing TRANSIENTS
+                const double len = juce::jmax (1, v.rendered->length());
+                for (int pos : v.rendered->onsets)
+                    onsets.add (std::round (pos / len * 10000.0) / 10000.0);
+                loop->setProperty ("onsets", onsets);
+                loop->setProperty ("seconds", v.rendered->length() / v.rendered->sampleRate);
                 loop->setProperty ("rev", juce::String::toHexString ((juce::int64) (juce::pointer_sized_int) v.rendered.get()));
             }
             o->setProperty ("loop", juce::var (loop));
@@ -818,6 +1253,10 @@ juce::var ManiaSession::getLanesJson() const
         o->setProperty ("cropStart", juce::jlimit (0, juce::jmax (0, bars - len), (int) l.getProperty (cropStartId)));
         o->setProperty ("cropLen", len);
         o->setProperty ("nudge", (int) l.getProperty (nudgeId));
+        o->setProperty ("rev", (bool) l.getProperty (revId));
+        o->setProperty ("oct", (int) l.getProperty (octId));
+        o->setProperty ("out", (bool) l.getProperty (outId));
+        o->setProperty ("gated", ! neverGated (laneType (i)));
         lanes.add (juce::var (o));
     }
     return lanes;
@@ -832,6 +1271,12 @@ juce::var ManiaSession::getSessionJson() const
     o->setProperty ("scanning", library.isScanning());
     o->setProperty ("name", sessionName());
     o->setProperty ("banned", ratings->getNumBanned());
+    juce::Array<juce::var> slots;
+    for (int k = 0; k < numSlots; ++k)
+        slots.add (isSlotStored (k));
+    o->setProperty ("slots", slots);
+    o->setProperty ("historyPos", historyPos);
+    o->setProperty ("historyLen", (int) history.size());
     return juce::var (o);
 }
 

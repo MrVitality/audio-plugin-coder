@@ -339,6 +339,165 @@ public:
         }
 
         //==========================================================================
+        beginTest ("Groove slots: store, spin, recall, undo");
+        {
+            pumpUntil (renderedAll);
+            juce::StringArray stored;
+            for (int i = 0; i < numLanes; ++i) stored.add (loopName (s, i));
+            s.storeSlot (1);
+            expect ((bool) s.getSessionJson()["slots"][1], "slot B stored");
+            expect (! (bool) s.getSessionJson()["slots"][0], "slot A empty");
+            s.spinAll();
+            pumpUntil (renderedAll);
+            expect (s.recallSlot (1));
+            pumpUntil (renderedAll);
+            for (int i = 0; i < numLanes; ++i)
+                expectEquals (loopName (s, i), stored[i], "slot B lane " + juce::String (i + 1));
+            expect (! s.recallSlot (0), "empty slot does nothing");
+            s.clearSlot (1);
+            expect (! s.isSlotStored (1));
+        }
+
+        //==========================================================================
+        beginTest ("SPIN history: back and forward");
+        {
+            s.spinAll();
+            pumpUntil (renderedAll);
+            juce::StringArray first;
+            for (int i = 0; i < numLanes; ++i) first.add (loopName (s, i));
+            s.spinAll();
+            pumpUntil (renderedAll);
+            juce::StringArray second;
+            for (int i = 0; i < numLanes; ++i) second.add (loopName (s, i));
+            const int len = s.getHistoryLength();
+            expect (len >= 2 && s.getHistoryPosition() == len - 1);
+            expect (s.historyStep (-1));
+            pumpUntil (renderedAll);
+            for (int i = 0; i < numLanes; ++i) expectEquals (loopName (s, i), first[i], "back");
+            expect (s.historyStep (1));
+            pumpUntil (renderedAll);
+            for (int i = 0; i < numLanes; ++i) expectEquals (loopName (s, i), second[i], "forward");
+            expect (! s.historyStep (1), "nothing newer");
+        }
+
+        //==========================================================================
+        beginTest ("Lane arrows step through the lane's loops");
+        {
+            // Bass with KEY on in A minor: Am and G#m reach the key, Dm doesn't -> two loops to step through
+            proc.setParam (ParameterIDs::keyRoot, 9.0f);
+            pumpUntil (renderedAll);
+            auto step = [&] (int dir) { s.stepLoop (1, dir); pumpUntil (renderedAll); return loopName (s, 1); };
+            const auto first = step (1);
+            const auto second = step (1);
+            expect (first != second && first.startsWith ("Bass") && second.startsWith ("Bass"), first + " -> " + second);
+            expect (first != "Bass_126_Dm_03.wav" && second != "Bass_126_Dm_03.wav", "only loops that reach the KEY");
+            expectEquals (step (1), first, "wraps around");
+            expectEquals (step (-1), second, "and back");
+            proc.um.undo();
+            pumpUntil (renderedAll);
+            expectEquals (loopName (s, 1), first, "undoable");
+        }
+
+        //==========================================================================
+        beginTest ("REVERSE + OCTAVE per lane, OWN OUT flag");
+        {
+            s.setCrop (7, 0, 1);
+            pumpUntil (renderedAll);
+            auto pitchOf = [&]
+            {
+                const auto files = s.exportLanes ({ 7 }, false);
+                if (files.isEmpty()) return 0.0;
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (files[0]));
+                juce::AudioBuffer<float> b (2, (int) r->lengthInSamples);
+                r->read (&b, 0, b.getNumSamples(), 0, true, true);
+                const int beat = (int) (60.0 / 124.0 * 48000.0);
+                return test::zeroCrossingFrequency (b, beat + 7000, 9000, 48000.0);
+            };
+            const double f0 = pitchOf();
+            s.setOctave (7, 1);
+            expect (pumpUntil ([&] { return (int) laneJson (s, 7)["oct"] == 1 && renderedAll(); }));
+            const double f1 = pitchOf();
+            expectWithinAbsoluteError (f1 / f0, 2.0, 0.1, "octave up: " + juce::String (f0) + " -> " + juce::String (f1));
+            s.setOctave (7, 0);
+            s.setReverse (7, true);
+            expect (pumpUntil ([&] { return (bool) laneJson (s, 7)["rev"] && renderedAll(); }));
+            proc.um.undo();
+            expect (pumpUntil ([&] { return ! (bool) laneJson (s, 7)["rev"] && renderedAll(); }), "undo reverse");
+
+            s.setOwnOutput (3, true);
+            expect (pumpUntil ([&] { return players[3].hasOwnOutput(); }), "lane 4 to its own output");
+            s.setOwnOutput (3, false);
+            expect (pumpUntil ([&] { return ! players[3].hasOwnOutput(); }));
+        }
+
+        //==========================================================================
+        beginTest ("DRAG MIX: one WAV of the audible groove");
+        {
+            pumpUntil (renderedAll);
+            const auto mix = s.exportMix();
+            expect (mix.existsAsFile(), "mix written");
+            if (mix.existsAsFile())
+            {
+                expect (mix.getFileName().startsWith ("MIX_124_"), mix.getFileName());
+                juce::AudioFormatManager fm; fm.registerBasicFormats();
+                std::unique_ptr<juce::AudioFormatReader> r (fm.createReaderFor (mix));
+                int longest = 0;
+                for (int i = 0; i < numLanes; ++i)
+                    longest = juce::jmax (longest, (int) laneJson (s, i)["cropLen"]);
+                expectEquals ((int) r->lengthInSamples, (int) std::lround (longest * 4 * 60.0 / 124.0 * 48000.0), "longest crop");
+                juce::AudioBuffer<float> b (2, (int) r->lengthInSamples);
+                r->read (&b, 0, b.getNumSamples(), 0, true, true);
+                const float peak = b.getMagnitude (0, b.getNumSamples());
+                expect (peak > 0.1f && peak <= 0.99f, "audible, never clipping (" + juce::String (peak) + ")");
+                expect (s.exportMix() == mix, "same groove reuses the file");
+
+                proc.setParam (ParameterIDs::energy, 30.0f);
+                const auto quieter = s.exportMix();
+                expect (quieter != mix, "ENERGY changes the mix");
+                proc.setParam (ParameterIDs::energy, 100.0f);
+                mix.getParentDirectory().deleteRecursively();
+            }
+        }
+
+        //==========================================================================
+        beginTest ("Banned list: unban one loop");
+        {
+            pumpUntil (renderedAll);
+            const auto clap = laneJson (s, 3)["loop"]["name"].toString();
+            s.banAndRespin (3);
+            auto banned = s.getBannedJson();
+            expectEquals (banned.size(), 1);
+            if (banned.size() == 1)
+            {
+                expectEquals (banned[0]["name"].toString(), clap);
+                s.unban (banned[0]["id"].toString());
+            }
+            expectEquals (s.getBannedJson().size(), 0, "unbanned");
+        }
+
+        //==========================================================================
+        beginTest ("Build around my loop: own lane, LOCKed, KEY from the loop, rest spun");
+        {
+            const auto mine = dir.getChildFile ("Mine").getChildFile ("My Bassline Idea 124.wav");
+            // D minor arpeggio, named BASS so it lands on the bass lane
+            test::writeWav (mine, test::makeArpeggio (44100, 124, 2, { 38, 41, 45, 38, 50, 45, 41, 38 }), 44100);
+            proc.setParam (ParameterIDs::keyRoot, 9.0f);
+            s.buildAround (mine);
+            expect (pumpUntil ([&] { return loopName (s, 1) == mine.getFileName() && renderedAll(); }), "on the bass lane");
+            expect (proc.apvts.getRawParameterValue (ParameterIDs::lane (1, ParameterIDs::laneLock))->load() > 0.5f, "locked");
+            const int root = juce::roundToInt (proc.apvts.getRawParameterValue (ParameterIDs::keyRoot)->load());
+            const bool minor = proc.apvts.getRawParameterValue (ParameterIDs::keyScale)->load() < 0.5f;
+            const int fam = minor ? (root + 3) % 12 : root;
+            expectEquals (fam, 5, "KEY set to D minor (or F major), got root " + juce::String (root) + (minor ? "m" : ""));
+            expect ((bool) laneJson (s, 1)["loop"]["user"]);
+            s.spinAll();
+            pumpUntil (renderedAll);
+            expectEquals (loopName (s, 1), mine.getFileName(), "SPIN keeps my loop");
+            proc.setParam (ParameterIDs::lane (1, ParameterIDs::laneLock), 0.0f);
+        }
+
+        //==========================================================================
         beginTest ("NEW clears everything, UNDO brings it back");
         {
             const auto lead = loopName (s, 7);

@@ -27,11 +27,15 @@ namespace mania
         bool isScanning() const;
         juce::String getStatus() const;
         int getNumPacks() const;
+        bool isPackScanned (const juce::String& packPath) const;
 
         /** Called on the message thread whenever the pool or scan status changes. */
         std::function<void()> onChange;
 
         //==============================================================================
+        /** A pack can be a folder, a .zip, or a single audio file ("Build around my loop"). */
+        static bool isSingleFilePack (const juce::File&);
+
         /** Scans one pack synchronously (used by the scan thread and by tests). */
         static std::vector<LoopInfo> scanPack (const juce::String& packPath, juce::AudioFormatManager&,
                                                std::function<void (int done, int total)> progress = {},

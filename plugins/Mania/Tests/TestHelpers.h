@@ -58,3 +58,27 @@ namespace mania::test
         return crossings * 0.5 * sampleRate / len;
     }
 }
+
+namespace mania::test
+{
+    /** A loop of sustained harmonic notes (MIDI numbers), one per beat, cycling: for key detection. */
+    inline juce::AudioBuffer<float> makeArpeggio (double sampleRate, double bpm, int bars, const std::vector<int>& notes)
+    {
+        const int n = (int) std::lround (bars * 240.0 / bpm * sampleRate);
+        juce::AudioBuffer<float> b (2, n);
+        b.clear();
+        const double samplesPerBeat = sampleRate * 60.0 / bpm;
+        for (int i = 0; i < n; ++i)
+        {
+            const int beat = (int) (i / samplesPerBeat);
+            const double f = 440.0 * std::pow (2.0, (notes[(size_t) beat % notes.size()] - 69) / 12.0);
+            const double t = i / sampleRate;
+            float v = 0.0f;
+            for (int h = 1; h <= 4; ++h)
+                v += (float) (0.25 / h * std::sin (2.0 * juce::MathConstants<double>::pi * f * h * t));
+            b.setSample (0, i, v);
+            b.setSample (1, i, v);
+        }
+        return b;
+    }
+}

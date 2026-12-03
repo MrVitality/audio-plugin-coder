@@ -3,6 +3,7 @@
 #include <juce_audio_processors/juce_audio_processors.h>
 #include <juce_dsp/juce_dsp.h>
 #include "session/ManiaSession.h"
+#include "engine/MasterFX.h"
 #include <atomic>
 
 //==============================================================================
@@ -55,8 +56,19 @@ public:
         std::atomic<double> bpm { 120.0 };
         std::atomic<double> ppq { 0.0 };
         std::atomic<bool>   playing { false };
+        std::atomic<bool>   previewing { false };   // PREVIEW is driving the lanes (host stopped)
     };
     HostInfo hostInfo;
+
+    /** PREVIEW: play on Mania's own clock while the host is stopped. Any thread. */
+    void setPreview (bool on) noexcept { preview.store (on); if (on) restartPreview.store (true); }
+    bool isPreviewOn() const noexcept  { return preview.load(); }
+
+    /** Performance FX (stutter / reverse / filter / tape stop) held from the UI or MIDI. */
+    mania::PerformanceFX performanceFx;
+
+    // MIDI notes for the performance FX (held): C4 stutter, C#4 reverse, D4 filter, D#4 tape stop.
+    static constexpr int midiFxFirst = 72;
 
     /** Master meter peaks since the last call (left, right). */
     std::pair<float, float> takeMasterPeaks() noexcept { return { masterPeakL.exchange (0.0f), masterPeakR.exchange (0.0f) }; }
@@ -70,6 +82,9 @@ private:
         std::atomic<float>* mute = nullptr;
         std::atomic<float>* solo = nullptr;
         std::atomic<float>* swing = nullptr;
+        std::atomic<float>* chop = nullptr;
+        std::atomic<float>* verb = nullptr;
+        std::atomic<float>* delay = nullptr;
     };
     std::array<LaneParams, mania::numLanes> laneParams;
     std::atomic<float>* masterVolParam = nullptr;
@@ -78,8 +93,17 @@ private:
     std::atomic<float>* trimParam = nullptr;
     std::atomic<float>* fillEveryParam = nullptr;
     std::atomic<float>* fillStyleParam = nullptr;
+    std::atomic<float>* energyParam = nullptr;
 
-    juce::dsp::Limiter<float> limiter;
+    static BusesProperties makeBuses();
+    void renderChunk (juce::AudioBuffer<float>& buffer, int start, int numSamples, const mania::Transport&);
+
+    juce::AudioBuffer<float> laneScratch, reverbBus, delayBus;
+    mania::SendFX sendFx;
+    std::atomic<bool> preview { false }, restartPreview { false };
+    int fxTailSamples = 0;
+
+    mania::SafetyLimiter limiter;
     juce::SmoothedValue<float> masterGain;
     double currentSampleRate = 44100.0;
     double internalPpq = 0.0;              // standalone / no host transport
